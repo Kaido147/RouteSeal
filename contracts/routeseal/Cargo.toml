@@ -5,10 +5,13 @@ edition = "2021"
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+routeseal-canonical = { path = "../../crates/routeseal-canonical" }
+serde_json = "1.0"
+hex = "0.4"
