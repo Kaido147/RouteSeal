@@ -1360,6 +1360,9 @@ dependencies = [
 name = "routeseal"
 version = "0.1.0"
 dependencies = [
+ "hex",
+ "routeseal-canonical",
+ "serde_json",
  "soroban-sdk",
 ]
 
