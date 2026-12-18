@@ -193,11 +193,20 @@ fn verify_golden_vector_document(doc: &Value) {
         let digest_input = extract_digest_input(entry, &id);
         let key_input = digest_input.to_invoice_key_input();
 
-        let expected_norm = require_str(
-            entry,
-            &["expectedNormalizedSupplierInvoiceId"],
-            &format!("validVectors[{id}]"),
-        );
+        let expected_norm = entry
+            .get("expectedNormalizedSupplierInvoiceId")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                entry
+                    .get("rawInput")
+                    .and_then(|r| r.get("normalizedSupplierInvoiceId"))
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "validVectors[{id}]: missing expectedNormalizedSupplierInvoiceId or rawInput.normalizedSupplierInvoiceId"
+                )
+            });
         let expected_preimage_hex = require_str(
             entry,
             &["expectedInvoiceKeyPreimageHex"],
@@ -297,7 +306,7 @@ fn verify_golden_vector_document(doc: &Value) {
         );
         let expected_error = require_str(
             entry,
-            &["expectedError"],
+            &["expectedError", "expectedErrorCode"],
             &format!("invalidSupplierInvoiceIdVectors[{id}]"),
         );
 
@@ -328,7 +337,8 @@ fn verify_golden_vector_document(doc: &Value) {
             .unwrap_or_else(|| format!("index-{idx}"));
 
         let left_ref = pair
-            .get("leftId")
+            .get("leftVectorId")
+            .or_else(|| pair.get("leftId"))
             .or_else(|| pair.get("vectorA"))
             .or_else(|| pair.get("firstId"))
             .or_else(|| pair.get("idA"))
@@ -336,7 +346,8 @@ fn verify_golden_vector_document(doc: &Value) {
             .or_else(|| pair.get("a"))
             .and_then(Value::as_str);
         let right_ref = pair
-            .get("rightId")
+            .get("rightVectorId")
+            .or_else(|| pair.get("rightId"))
             .or_else(|| pair.get("vectorB"))
             .or_else(|| pair.get("secondId"))
             .or_else(|| pair.get("idB"))
