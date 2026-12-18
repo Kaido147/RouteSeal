@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/routeseal"]
+members = ["contracts/routeseal", "crates/routeseal-canonical"]
 
 [workspace.dependencies]
 soroban-sdk = "=29.0.1"
