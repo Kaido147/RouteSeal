@@ -1,0 +1,34 @@
+{
+  "worktree": {
+    "servicePorts": {
+      "range": "5173-5200"
+    }
+  },
+  "scripts": {
+    "contract:build": {
+      "command": "stellar contract build"
+    },
+    "contract:test": {
+      "command": "cargo test --workspace"
+    },
+    "contract:fmt": {
+      "command": "cargo fmt --all -- --check"
+    },
+    "web:install": {
+      "command": "npm --prefix web install"
+    },
+    "web:typecheck": {
+      "command": "npm --prefix web run typecheck"
+    },
+    "web:build": {
+      "command": "npm --prefix web run build"
+    },
+    "web:test": {
+      "command": "npm --prefix web test"
+    },
+    "web:dev": {
+      "type": "service",
+      "command": "npm --prefix web run dev -- --port $PASEO_PORT --host 127.0.0.1"
+    }
+  }
+}
