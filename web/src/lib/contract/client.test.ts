@@ -1,5 +1,6 @@
 import {
   Account,
+  Address,
   Networks,
   SorobanDataBuilder,
   Transaction,
@@ -769,5 +770,218 @@ describe('RouteSealClient security guards & mutating transactions (T-30, DEC-02,
     } else {
       expect.fail('Expected classic asset changeTrust operation');
     }
+  });
+
+  it('blocks signing BEFORE wallet.signTransaction on active-wallet / required-role mismatch across mutating flows', async () => {
+    const makeAddressAuthEntry = (requiredAddr: string, useV2: boolean): xdr.SorobanAuthorizationEntry => {
+      const addrCreds = new xdr.SorobanAddressCredentials({
+        address: Address.fromString(requiredAddr).toScAddress(),
+        nonce: 0n,
+        signatureExpirationLedger: 6_400_000,
+        signature: xdr.ScVal.scvVoid(),
+      });
+      const credentials = useV2
+        ? ({
+            type: 'sorobanCredentialsAddressV2',
+            addressV2: addrCreds,
+          } as unknown as xdr.SorobanCredentials)
+        : xdr.SorobanCredentials.sorobanCredentialsAddress(addrCreds);
+      return {
+        credentials,
+        rootInvocation: {} as xdr.SorobanAuthorizedInvocation,
+      } as xdr.SorobanAuthorizationEntry;
+    };
+
+    const wallet = makeMockWallet({ getAddress: vi.fn(async () => BUYER) });
+
+    // 1. createMandate rejects immediately if buyer !== signerAddress
+    const createClient = new RouteSealClient({
+      rpcServer: makeMockRpc(),
+      horizonServer: makeMockHorizon(),
+      wallet,
+      pollIntervalMs: 0,
+    });
+    await expect(
+      createClient.createMandate({
+        signerAddress: BUYER,
+        buyer: ADMIN,
+        merchantId: MERCHANT_ID,
+        invoiceKey: INVOICE_KEY,
+        invoiceDigest: INVOICE_DIGEST,
+        amountAtomic: '10000000',
+        expiresAt: 1_800_000_000,
+      }),
+    ).rejects.toMatchObject({
+      layer: 'wallet',
+      prdCode: 'ERR_NOT_AUTHORIZED',
+    });
+    expect(wallet.signTransaction).not.toHaveBeenCalled();
+
+    // 2. Active wallet address drift (extension switched accounts) blocks signing
+    const driftedWallet = makeMockWallet({ getAddress: vi.fn(async () => ADMIN) });
+    const driftedClient = new RouteSealClient({
+      rpcServer: makeMockRpc(),
+      horizonServer: makeMockHorizon(),
+      wallet: driftedWallet,
+      pollIntervalMs: 0,
+    });
+    await expect(
+      driftedClient.cancelMandate({ signerAddress: BUYER, mandateId: MANDATE_ID }),
+    ).rejects.toMatchObject({
+      layer: 'wallet',
+      prdCode: 'ERR_NOT_AUTHORIZED',
+    });
+    expect(driftedWallet.signTransaction).not.toHaveBeenCalled();
+
+    // 3. Protocol 30 sorobanCredentialsAddressV2 & sorobanCredentialsAddress role mismatch across
+    //    Config.issuer (propose_merchant), pending.admin (accept_merchant), merchant.admin (propose_route),
+    //    and mandate.buyer (settle_mandate)
+    const roleCases: Array<{
+      name: string;
+      requiredAddr: string;
+      useV2: boolean;
+      invoke: (c: RouteSealClient) => Promise<unknown>;
+    }> = [
+      {
+        name: 'propose_merchant (Config.issuer)',
+        requiredAddr: ISSUER,
+        useV2: true,
+        invoke: (c) =>
+          c.proposeMerchant({
+            signerAddress: BUYER,
+            merchantId: MERCHANT_ID,
+            admin: ADMIN,
+            initialRecipient: RECIPIENT_V1,
+            identityDigest: IDENTITY_DIGEST,
+          }),
+      },
+      {
+        name: 'accept_merchant (pending.admin)',
+        requiredAddr: ADMIN,
+        useV2: true,
+        invoke: (c) => c.acceptMerchant({ signerAddress: BUYER, merchantId: MERCHANT_ID }),
+      },
+      {
+        name: 'propose_route (merchant.admin)',
+        requiredAddr: ADMIN,
+        useV2: false,
+        invoke: (c) =>
+          c.proposeRoute({
+            signerAddress: BUYER,
+            merchantId: MERCHANT_ID,
+            proposedRecipient: RECIPIENT_V2,
+            proposalNonce: 1,
+          }),
+      },
+      {
+        name: 'settle_mandate (mandate.buyer)',
+        requiredAddr: ADMIN,
+        useV2: true,
+        invoke: (c) => c.settleMandate(BUYER, MANDATE_ID, RECIPIENT_V1),
+      },
+    ];
+
+    for (const tc of roleCases) {
+      const simWallet = makeMockWallet({ getAddress: vi.fn(async () => BUYER) });
+      const rpcServer = makeMockRpc({
+        simulateTransaction: vi.fn(async (tx: Transaction) => {
+          const { fnName } = extractInvokeDetails(tx);
+          if (fnName === 'decimals') return makeSimSuccess(u32ToScVal(7));
+          const base = makeSimSuccess(xdr.ScVal.scvVoid());
+          return {
+            ...base,
+            result: {
+              retval: base.result!.retval,
+              auth: [makeAddressAuthEntry(tc.requiredAddr, tc.useV2)],
+            },
+          };
+        }),
+      });
+      const client = new RouteSealClient({
+        rpcServer,
+        horizonServer: makeMockHorizon(),
+        wallet: simWallet,
+        pollIntervalMs: 0,
+      });
+
+      await expect(tc.invoke(client)).rejects.toMatchObject({
+        layer: 'wallet',
+        prdCode: 'ERR_NOT_AUTHORIZED',
+        recommendedAction: expect.stringContaining(tc.requiredAddr),
+      });
+      expect(simWallet.signTransaction).not.toHaveBeenCalled();
+      expect(rpcServer.sendTransaction).not.toHaveBeenCalled();
+    }
+  });
+
+  it('submits settleMandate at most once on sendTransaction network throw and on NOT_FOUND polling timeout', async () => {
+    const wallet = makeMockWallet();
+
+    // Case 1: sendTransaction throws transient network error -> zero retry
+    const failingSend = vi.fn(async () => {
+      throw new Error('Failed to fetch');
+    });
+    const rpcThrow = makeMockRpc({
+      simulateTransaction: vi.fn(async (tx: Transaction) => {
+        const { fnName } = extractInvokeDetails(tx);
+        if (fnName === 'decimals') return makeSimSuccess(u32ToScVal(7));
+        return makeSimSuccess(xdr.ScVal.scvVoid());
+      }),
+      sendTransaction: failingSend,
+    });
+    const clientThrow = new RouteSealClient({
+      rpcServer: rpcThrow,
+      horizonServer: makeMockHorizon(),
+      wallet,
+      pollAttempts: 3,
+      pollIntervalMs: 0,
+    });
+    await expect(clientThrow.settleMandate(BUYER, MANDATE_ID, RECIPIENT_V1)).rejects.toMatchObject({
+      layer: 'rpc-storage',
+      prdCode: 'ERR_STORAGE_UNAVAILABLE',
+    });
+    expect(failingSend).toHaveBeenCalledTimes(1);
+
+    // Case 2: sendTransaction returns PENDING, getTransaction stays NOT_FOUND -> polls without resubmitting
+    const onceSend = vi.fn(async () => ({
+      status: 'PENDING' as const,
+      hash: 'cc'.repeat(32),
+      latestLedger: 6_327_000,
+      latestLedgerCloseTime: 1_797_700_000,
+    }));
+    const notFoundPoll = vi.fn(
+      async (): Promise<rpc.Api.GetTransactionResponse> => ({
+        status: rpc.Api.GetTransactionStatus.NOT_FOUND,
+        txHash: 'cc'.repeat(32),
+        latestLedger: 6_327_001,
+        latestLedgerCloseTime: 1_797_700_005,
+        oldestLedger: 6_206_040,
+        oldestLedgerCloseTime: 1_797_000_000,
+      }),
+    );
+    const rpcTimeout = makeMockRpc({
+      simulateTransaction: vi.fn(async (tx: Transaction) => {
+        const { fnName } = extractInvokeDetails(tx);
+        if (fnName === 'decimals') return makeSimSuccess(u32ToScVal(7));
+        return makeSimSuccess(xdr.ScVal.scvVoid());
+      }),
+      sendTransaction: onceSend,
+      getTransaction: notFoundPoll,
+    });
+    const clientTimeout = new RouteSealClient({
+      rpcServer: rpcTimeout,
+      horizonServer: makeMockHorizon(),
+      wallet,
+      pollAttempts: 3,
+      pollIntervalMs: 0,
+    });
+    await expect(
+      clientTimeout.settleMandate(BUYER, MANDATE_ID, RECIPIENT_V1),
+    ).rejects.toMatchObject({
+      layer: 'rpc-storage',
+      prdCode: 'ERR_STORAGE_UNAVAILABLE',
+    });
+    expect(onceSend).toHaveBeenCalledTimes(1);
+    expect(notFoundPoll).toHaveBeenCalledTimes(3);
   });
 });

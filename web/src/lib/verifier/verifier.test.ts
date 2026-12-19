@@ -992,4 +992,121 @@ describe('WS-5C Walletless Proof Verification Engine (SEC-03 / I-10 / DEC-11)', 
     const val = nativeToScVal(2, { type: 'u32' });
     expect(scValToNative(val)).toBe(2);
   });
+
+  it('returns UNVERIFIABLE (never FAILED or VERIFIED) when archived ledger entries trigger a SimulationRestore response', async () => {
+    const hp = EVIDENCE.sec01.happyPathV1;
+    const baseMocks = buildWs4MockState();
+    const origSim = baseMocks.rpcServer.simulateTransaction;
+
+    const restoreRpc: VerifierRpcClient = {
+      ...baseMocks.rpcServer,
+      simulateTransaction: vi.fn(async (tx) => {
+        const { fnName } = extractSimulatedMethod(tx);
+        if (fnName === 'get_receipt' || fnName === 'get_invoice_index') {
+          return {
+            id: 'sim-restore',
+            latestLedger: EVIDENCE.sec04.health.latestLedger,
+            events: [],
+            _parsed: true,
+            transactionData: {} as rpc.Api.SimulateTransactionRestoreResponse['transactionData'],
+            minResourceFee: '100',
+            result: {
+              auth: [],
+              retval: xdr.ScVal.scvVoid(),
+            },
+            restorePreamble: {
+              minResourceFee: '100',
+              transactionData: {} as rpc.Api.SimulateTransactionRestoreResponse['transactionData'],
+            },
+          } satisfies rpc.Api.SimulateTransactionRestoreResponse;
+        }
+        return origSim(tx);
+      }),
+    };
+
+    const res = await verifyMandateProof(
+      { mandateId: hp.mandateId },
+      { rpcServer: restoreRpc, fetch: baseMocks.fetch },
+    );
+    expect(res.verdict).toBe('UNVERIFIABLE');
+    expect(res.error?.prdCode).toBe('ERR_STORAGE_UNAVAILABLE');
+    expect(res.rpcRetentionNotice).toBeTruthy();
+  });
+
+  it('returns FAILED if Active mandate is read against a mismatched allowed_asset config', async () => {
+    const hp = EVIDENCE.sec01.happyPathV1;
+    const mocks = buildWs4MockState({
+      config: {
+        allowed_asset: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4',
+      },
+      mandate: { status: 1, settled_ledger: null, settled_at: null },
+      invoiceIndex: { active_mandate: hp.mandateId, settled_mandate: null },
+      receipt: null,
+    });
+
+    const res = await verifyMandateProof(
+      { mandateId: hp.mandateId, nowUnixSecs: WS4_EXPIRES_AT - 100 },
+      { rpcServer: mocks.rpcServer, fetch: mocks.fetch },
+    );
+    expect(res.verdict).toBe('FAILED');
+    expect(res.checks.find((c) => c.id === 'contract-config')?.status).toBe('fail');
+  });
+
+  it('rejects Tier 3 ?tx= invoking settle_mandate with a non-bytes32 first argument as FAILED', async () => {
+    const hp = EVIDENCE.sec01.happyPathV1;
+    const candidateTx = 'c'.repeat(64);
+    const source = new Account(hp.receipt.buyer, '1');
+    const contract = new Contract(EVIDENCE.deployment.contractId);
+    const malformedSettleEnvelope = new TransactionBuilder(source, {
+      fee: BASE_FEE,
+      networkPassphrase: EXPECTED_TESTNET_PASSPHRASE,
+    })
+      .addOperation(contract.call('settle_mandate', nativeToScVal(123, { type: 'u32' })))
+      .setTimeout(30)
+      .build()
+      .toXDR();
+
+    const mocks = buildWs4MockState({
+      health: {
+        oldestLedger: hp.settledLedger + 500,
+        latestLedger: hp.settledLedger + 2000,
+      },
+      fetchHandler: vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            hash: candidateTx,
+            successful: true,
+            ledger: hp.settledLedger,
+            envelope_xdr: malformedSettleEnvelope,
+          }),
+          { status: 200 },
+        ),
+      ),
+    });
+
+    const res = await verifyMandateProof(
+      { mandateId: hp.mandateId, txHashParam: candidateTx },
+      { rpcServer: mocks.rpcServer, fetch: mocks.fetch },
+    );
+    expect(res.verdict).toBe('FAILED');
+    expect(res.txHash).toBeNull();
+    expect(res.checks.find((c) => c.id === 'tx-hash-evidence')?.status).toBe('fail');
+  });
+
+  it('returns UNVERIFIABLE (never VERIFIED) when RPC times out on dependent reads', async () => {
+    const hp = EVIDENCE.sec01.happyPathV1;
+    for (const method of ['get_mandate', 'get_merchant', 'get_invoice_index', 'get_receipt']) {
+      const mocks = buildWs4MockState({
+        throwOnMethod: {
+          [method]: new Error(`Request timed out calling ${method}`),
+        },
+      });
+      const res = await verifyMandateProof(
+        { mandateId: hp.mandateId },
+        { rpcServer: mocks.rpcServer, fetch: mocks.fetch },
+      );
+      expect(res.verdict).toBe('UNVERIFIABLE');
+      expect(res.error?.prdCode).toBe('ERR_STORAGE_UNAVAILABLE');
+    }
+  });
 });

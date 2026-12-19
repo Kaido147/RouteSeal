@@ -1,5 +1,6 @@
 import {
   Account,
+  Address,
   Asset,
   BASE_FEE,
   Contract,
@@ -537,10 +538,21 @@ export class RouteSealClient {
   }
 
   async createMandate(params: CreateMandateParams): Promise<TxSubmissionResult<string>> {
+    const buyer = params.buyer ?? params.signerAddress;
+    if (buyer !== params.signerAddress) {
+      throw createRouteSealError({
+        layer: 'wallet',
+        prdCode: 'ERR_NOT_AUTHORIZED',
+        title: 'Buyer Signer Mismatch',
+        message: 'Connected wallet does not match the required buyer account for this mandate.',
+        recommendedAction: `Switch your Freighter / Varial wallet to ${buyer} on Stellar Testnet and retry.`,
+        technicalDetails: `create_mandate signerAddress=${params.signerAddress} does not match buyer=${buyer}`,
+      });
+    }
+
     // T-30: block mandate creation if on-chain token decimals mismatch configured decimals
     await this.getAssetDecimals({ verifyAgainstConfig: true });
 
-    const buyer = params.buyer ?? params.signerAddress;
     const asset = params.asset ?? this.config.allowedAssetContractId;
 
     return this.invokeAndSubmit(
@@ -825,6 +837,8 @@ export class RouteSealClient {
       );
     }
 
+    this.assertSimulatedAuthMatchesSigner(sim, signerAddress, method);
+
     const assembledTx = rpc.assembleTransaction(rawTx, sim).build();
     return this.signSubmitAndPollOnce(
       wallet,
@@ -833,6 +847,54 @@ export class RouteSealClient {
       method,
       (finalRetval) => decodeReturn(finalRetval ?? sim.result?.retval),
     );
+  }
+
+  /**
+   * Verifies that Soroban simulation did not require authorization from a different
+   * role address (`Config.issuer`, `pending.admin`, `merchant.admin`, or `mandate.buyer`)
+   * than the connected transaction `signerAddress`. Blocks wrong-role signing BEFORE
+   * `wallet.signTransaction` is ever invoked.
+   */
+  private assertSimulatedAuthMatchesSigner(
+    sim: rpc.Api.SimulateTransactionSuccessResponse,
+    signerAddress: string,
+    method: string,
+  ): void {
+    const authEntries = sim.result?.auth ?? [];
+    for (const entry of authEntries) {
+      const creds = entry?.credentials as
+        | {
+            type?: string;
+            address?: { address?: xdr.ScAddress };
+            addressV2?: { address?: xdr.ScAddress };
+          }
+        | undefined;
+      if (!creds || creds.type === 'sorobanCredentialsSourceAccount') {
+        continue;
+      }
+
+      const requiredScAddr = creds.addressV2?.address ?? creds.address?.address;
+      let requiredAddress = 'unknown';
+      if (requiredScAddr) {
+        try {
+          requiredAddress = Address.fromScAddress(requiredScAddr).toString();
+        } catch {
+          requiredAddress = 'unreadable-address';
+        }
+      }
+
+      throw createRouteSealError({
+        layer: 'wallet',
+        prdCode: 'ERR_NOT_AUTHORIZED',
+        title: 'Role Signer Mismatch',
+        message: 'Your wallet is not authorized for this action.',
+        recommendedAction:
+          requiredAddress !== 'unknown' && requiredAddress !== 'unreadable-address'
+            ? `Switch your Freighter / Varial wallet to the required Testnet role account (${requiredAddress}) and retry.`
+            : 'Switch to the required Testnet role wallet (issuer, merchant admin, or buyer) and try again.',
+        technicalDetails: `Simulated ${method} requires authorization from ${requiredAddress} (${creds.type ?? 'non-source-account'}), but connected signer is ${signerAddress}`,
+      });
+    }
   }
 
   private async signSubmitAndPollOnce<T>(

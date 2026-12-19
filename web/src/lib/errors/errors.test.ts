@@ -110,6 +110,34 @@ describe('mapRouteSealError (DEC-14 & PRD §10.2)', () => {
     expect(unavailable.prdCode).toBe('ERR_WALLET_UNAVAILABLE');
   });
 
+  it('maps @creit.tech/stellar-wallets-kit@2.8.0 modal close, Varial disconnect, and unset wallet errors cleanly', () => {
+    const modalClosed = mapRouteSealError({ code: -1, message: 'The user closed the modal.' });
+    expect(modalClosed.layer).toBe('wallet');
+    expect(modalClosed.prdCode).toBe('ERR_WALLET_REJECTED');
+
+    const varialDenied = mapRouteSealError({
+      code: -3,
+      message: 'Getting the address from Varial is not allowed, please request access first.',
+    });
+    expect(varialDenied.layer).toBe('wallet');
+    expect(varialDenied.prdCode).toBe('ERR_WALLET_REJECTED');
+
+    for (const sample of [
+      new Error('Varial is not connected'),
+      new Error('Freighter is not connected'),
+      { code: -3, message: 'Please set the wallet first' },
+      {
+        code: -3,
+        message:
+          'The selected module "Varial" does not support the "signAndSubmitTransaction" method.',
+      },
+    ]) {
+      const mapped = mapRouteSealError(sample);
+      expect(mapped.layer).toBe('wallet');
+      expect(mapped.prdCode).toBe('ERR_WALLET_UNAVAILABLE');
+    }
+  });
+
   it('passes through RouteSealMappedError and InvoiceValidationError cleanly', () => {
     const wrapped = createRouteSealError({
       layer: 'validation',
