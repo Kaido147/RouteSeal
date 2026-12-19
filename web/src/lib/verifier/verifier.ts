@@ -418,6 +418,16 @@ async function simulateContractRead(
       return { kind: 'rpc-error', message: errorText };
     }
 
+    if (
+      rpc.Api.isSimulationRestore(sim) ||
+      ('restorePreamble' in sim && Boolean((sim as { restorePreamble?: unknown }).restorePreamble))
+    ) {
+      return {
+        kind: 'rpc-error',
+        message: `Archived ledger entry requires restoreFootprint before ${method} can be read.`,
+      };
+    }
+
     const retval = sim.result?.retval;
     if (!retval) {
       return { kind: 'ok', value: null };
@@ -497,7 +507,8 @@ function inspectEnvelopeForSettlement(
       const matchesSettlementMandate =
         matchesContract &&
         functionName === 'settle_mandate' &&
-        (firstArgHex === null ? null : firstArgHex === expectedMandateId);
+        firstArgHex !== null &&
+        firstArgHex === expectedMandateId;
 
       return {
         contractId,
@@ -978,6 +989,13 @@ export async function verifyMandateProof(
         detail:
           'Optional supplierInvoiceId not supplied. Provide it to recompute and cross-check invoice_key and invoice_digest.',
       });
+    }
+
+    if (!configValid || !mandateIdMatchesStored) {
+      result.verdict = 'FAILED';
+      result.summary =
+        'Verification failed: on-chain contract configuration or mandate identity record failed validation.';
+      return result;
     }
 
     result.verdict = 'PENDING';

@@ -375,7 +375,7 @@ export function mapRouteSealError(
   }
 
   if (
-    /ERR_WALLET_REJECTED|user\s+declined|user\s+rejected|rejected\s+by\s+user|user\s+cancel|cancelled\s+by\s+user|canceled\s+by\s+user|declined\s+access|signing\s+rejected|action_rejected/i.test(
+    /ERR_WALLET_REJECTED|user\s+declined|user\s+rejected|rejected\s+by\s+user|user\s+cancel|cancelled\s+by\s+user|canceled\s+by\s+user|declined\s+access|signing\s+rejected|action_rejected|user\s+closed\s+the\s+modal|modal\s+closed|request\s+access\s+first|not\s+allowed.*request\s+access/i.test(
       technicalDetails,
     )
   ) {
@@ -391,7 +391,7 @@ export function mapRouteSealError(
   }
 
   if (
-    /ERR_WALLET_UNAVAILABLE|wallet\s+not\s+installed|wallet\s+unavailable|wallet\s+not\s+connected|no\s+wallet|unsupported\s+wallet|extension\s+not\s+found|wallet\s+extension.*not\s+detected/i.test(
+    /ERR_WALLET_UNAVAILABLE|wallet\s+not\s+installed|wallet\s+unavailable|wallet\s+not\s+connected|no\s+wallet|unsupported\s+wallet|extension\s+not\s+found|wallet\s+extension.*not\s+detected|varial\s+is\s+not\s+connected|freighter\s+is\s+not\s+connected|please\s+set\s+the\s+wallet\s+first|does\s+not\s+support\s+the\s+"?sign|wallet\s+id.*is\s+not.*existing\s+module/i.test(
       technicalDetails,
     )
   ) {

@@ -97,9 +97,14 @@ export function createWalletAdapter(): WalletAdapter {
     }
     try {
       const result = await StellarWalletsKit.getNetwork();
-      return typeof result?.networkPassphrase === 'string' && result.networkPassphrase.trim().length > 0
-        ? result.networkPassphrase.trim()
-        : null;
+      if (typeof result?.networkPassphrase === 'string' && result.networkPassphrase.trim().length > 0) {
+        return result.networkPassphrase.trim();
+      }
+      if (typeof result?.network === 'string' && result.network.trim().length > 0) {
+        const normalizedNetwork = result.network.trim().toUpperCase();
+        return normalizedNetwork === 'TESTNET' ? STELLAR_TESTNET_PASSPHRASE : result.network.trim();
+      }
+      return null;
     } catch {
       // Some wallet modules do not expose getNetwork(); caller still pins Testnet passphrase on signTransaction.
       return null;
@@ -131,7 +136,13 @@ export function createWalletAdapter(): WalletAdapter {
           address,
           networkPassphrase: detectedPassphrase,
         };
-        assertTestnetWalletSession(session);
+        try {
+          assertTestnetWalletSession(session);
+        } catch (validationErr) {
+          // Ensure a rejected Mainnet/Futurenet or invalid session is never left active in kit state.
+          await StellarWalletsKit.disconnect().catch(() => undefined);
+          throw validationErr;
+        }
         return session;
       } catch (err) {
         throw createRouteSealError(mapRouteSealError(err));
@@ -169,6 +180,16 @@ export function createWalletAdapter(): WalletAdapter {
           networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
           address: opts?.address,
         });
+        if (typeof result?.signedTxXdr !== 'string' || result.signedTxXdr.trim().length === 0) {
+          throw createRouteSealError({
+            layer: 'wallet',
+            prdCode: 'ERR_WALLET_UNAVAILABLE',
+            title: 'Invalid Signed Transaction',
+            message: 'Wallet did not return a signed transaction envelope.',
+            recommendedAction: 'Unlock your Freighter / Varial Testnet wallet and retry.',
+            technicalDetails: 'StellarWalletsKit.signTransaction returned empty signedTxXdr',
+          });
+        }
         return { signedTxXdr: result.signedTxXdr };
       } catch (err) {
         throw createRouteSealError(mapRouteSealError(err));

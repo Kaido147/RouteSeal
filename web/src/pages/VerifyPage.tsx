@@ -123,10 +123,12 @@ function CopyableValue({
   label,
   value,
   href,
+  copyable = true,
 }: {
   label: string;
   value: string;
   href?: string | null;
+  copyable?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -156,14 +158,16 @@ function CopyableValue({
         ) : (
           <code className="break-all font-mono text-xs text-slate-100">{value}</code>
         )}
-        <button
-          type="button"
-          onClick={handleCopy}
-          aria-label={`Copy ${label}`}
-          className="shrink-0 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
-        >
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        {copyable && (
+          <button
+            type="button"
+            onClick={handleCopy}
+            aria-label={`Copy ${label}`}
+            className="shrink-0 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300 hover:border-slate-500 hover:text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+          >
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        )}
       </dd>
     </div>
   );
@@ -189,6 +193,7 @@ export function VerifyPage({ initialMandateId = '', initialTxHash = null, onNavi
     async (mandateId: string, txHashParam: string, supplierInvoiceId: string) => {
       const seq = ++requestSeqRef.current;
       setIsVerifying(true);
+      setResult(null);
       setShowTechnicalDetails(false);
       try {
         const res = await verifyMandateProof({
@@ -199,6 +204,52 @@ export function VerifyPage({ initialMandateId = '', initialTxHash = null, onNavi
         });
         if (seq === requestSeqRef.current) {
           setResult(res);
+        }
+      } catch (err) {
+        if (seq === requestSeqRef.current) {
+          const detail = err instanceof Error ? err.message : String(err);
+          const explorerBase = appConfig.explorerBaseUrl || DEFAULT_TESTNET_CONFIG.explorerBaseUrl;
+          setResult({
+            verdict: 'UNVERIFIABLE',
+            summary:
+              'Cannot verify on-chain state because an unexpected RPC or runtime error occurred.',
+            mandateId: mandateId.trim().toLowerCase(),
+            contractId: appConfig.contractId,
+            networkPassphrase: appConfig.networkPassphrase,
+            derivedStatus: null,
+            config: null,
+            mandate: null,
+            merchant: null,
+            receipt: null,
+            invoiceIndex: null,
+            txHash: null,
+            txSource: 'unavailable',
+            txConfirmedLedger: null,
+            explorerTxUrl: null,
+            explorerContractUrl: explorerContractUrl(appConfig.contractId, explorerBase),
+            rpcRetentionNotice:
+              'Verification halted as UNVERIFIABLE. RouteSeal never displays VERIFIED when live Testnet verification fails.',
+            recomputedInvoiceKey: null,
+            recomputedInvoiceDigest: null,
+            commitmentMatched: null,
+            checks: [
+              {
+                id: 'verifier-runtime',
+                label: 'On-chain proof verification',
+                status: 'fail',
+                detail,
+              },
+            ],
+            error: {
+              layer: 'rpc-storage',
+              prdCode: 'ERR_STORAGE_UNAVAILABLE',
+              title: 'Cannot Verify On-Chain State',
+              message: 'Verification did not complete against Stellar Testnet RPC.',
+              recommendedAction:
+                'Check Stellar Testnet RPC connectivity and retry. Do not assume payment succeeded.',
+              technicalDetails: detail,
+            },
+          });
         }
       } finally {
         if (seq === requestSeqRef.current) {
@@ -211,9 +262,11 @@ export function VerifyPage({ initialMandateId = '', initialTxHash = null, onNavi
 
   useEffect(() => {
     if (initialMandateId && initialMandateId.trim().length > 0) {
+      const initialInvoiceId = readInitialInvoiceIdFromUrl();
       setMandateIdInput(initialMandateId);
       setTxHashInput(initialTxHash ?? '');
-      void runVerification(initialMandateId, initialTxHash ?? '', readInitialInvoiceIdFromUrl());
+      setSupplierInvoiceIdInput(initialInvoiceId);
+      void runVerification(initialMandateId, initialTxHash ?? '', initialInvoiceId);
     }
   }, [initialMandateId, initialTxHash, runVerification]);
 
@@ -243,17 +296,18 @@ export function VerifyPage({ initialMandateId = '', initialTxHash = null, onNavi
   const explorerBase = appConfig.explorerBaseUrl || DEFAULT_TESTNET_CONFIG.explorerBaseUrl;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      {/* Mandatory Testnet / Demo Issuer / No Escrow Disclosure Banner */}
+    <div className="mx-auto max-w-5xl space-y-6 text-slate-100">
+      {/* Mandatory Testnet / Demo Issuer / No Escrow / Walletless Verifier Notice */}
       <div
-        role="banner"
-        className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-200"
+        role="note"
+        aria-label="Testnet and walletless verifier disclosure"
+        className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-200"
       >
         Stellar Testnet Only ({appConfig.networkPassphrase}) · Demo issuer attested (not legal KYB) ·
         No funds reserved (Zero Escrow / Direct Atomic Settlement) · Walletless Read-Only Verifier
       </div>
 
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
+      <div className="space-y-6">
         {/* Page Header */}
         <header className="flex flex-col gap-3 border-b border-slate-800 pb-6 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1">
@@ -579,6 +633,7 @@ export function VerifyPage({ initialMandateId = '', initialTxHash = null, onNavi
                     label="Transaction Hash"
                     value={result.txHash ?? 'Not resolved (receipt verified on-chain)'}
                     href={result.explorerTxUrl}
+                    copyable={Boolean(result.txHash)}
                   />
                   <CopyableValue
                     label="Tx Evidence Source"
@@ -745,6 +800,7 @@ export function VerifyPage({ initialMandateId = '', initialTxHash = null, onNavi
                     <button
                       type="button"
                       onClick={() => setShowTechnicalDetails((v) => !v)}
+                      aria-expanded={showTechnicalDetails}
                       className="shrink-0 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-slate-500"
                     >
                       {showTechnicalDetails ? 'Hide technical details' : 'Show technical details'}
@@ -760,7 +816,7 @@ export function VerifyPage({ initialMandateId = '', initialTxHash = null, onNavi
             )}
           </div>
         )}
-      </main>
+      </div>
     </div>
   );
 }

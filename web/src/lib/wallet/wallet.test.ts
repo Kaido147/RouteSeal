@@ -1,5 +1,6 @@
 import { Networks } from '@stellar/stellar-sdk';
-import { describe, expect, it } from 'vitest';
+import { StellarWalletsKit } from '@creit.tech/stellar-wallets-kit';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RouteSealMappedError } from '../errors/index.ts';
 import {
   STELLAR_TESTNET_PASSPHRASE,
@@ -9,7 +10,15 @@ import {
   createWalletAdapter,
 } from './index.ts';
 
+vi.mock('@creit.tech/stellar-wallets-kit/modules/utils', () => ({
+  defaultModules: () => [],
+}));
+
 const TESTNET_BUYER = 'GCJFFUZEAEGUMUVKSQGMUJPSYEM74F3UN5V5KVQQ4M62Q2PHQPNMA3XH';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('wallet adapter & Testnet session guards (DEC-09, T-30)', () => {
   it('preserves DEC-09 exported constants and adapter methods', () => {
@@ -77,5 +86,69 @@ describe('wallet adapter & Testnet session guards (DEC-09, T-30)', () => {
         expect((err as RouteSealMappedError).layer).toBe('wallet');
       }
     }
+  });
+
+  it('disconnects and rejects Mainnet or blank-passphrase PUBLIC wallets during connect() (T-30)', async () => {
+    vi.spyOn(StellarWalletsKit, 'init').mockImplementation(() => undefined);
+    vi.spyOn(StellarWalletsKit, 'authModal').mockResolvedValue({ address: TESTNET_BUYER });
+    const disconnectSpy = vi.spyOn(StellarWalletsKit, 'disconnect').mockResolvedValue(undefined);
+    vi.spyOn(StellarWalletsKit, 'getNetwork').mockResolvedValue({
+      network: 'PUBLIC',
+      networkPassphrase: '',
+    });
+
+    const adapter = createWalletAdapter();
+    await expect(adapter.connect()).rejects.toMatchObject({
+      layer: 'wallet',
+      prdCode: 'ERR_WALLET_NETWORK',
+    });
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks StellarWalletsKit.signTransaction BEFORE invocation when active wallet switches to Mainnet (T-30)', async () => {
+    vi.spyOn(StellarWalletsKit, 'init').mockImplementation(() => undefined);
+    vi.spyOn(StellarWalletsKit, 'getNetwork').mockResolvedValue({
+      network: 'PUBLIC',
+      networkPassphrase: Networks.PUBLIC,
+    });
+    const kitSignSpy = vi.spyOn(StellarWalletsKit, 'signTransaction');
+
+    const adapter = createWalletAdapter();
+    await expect(
+      adapter.signTransaction('AAAA_DUMMY_XDR', { address: TESTNET_BUYER }),
+    ).rejects.toMatchObject({
+      layer: 'wallet',
+      prdCode: 'ERR_WALLET_NETWORK',
+    });
+    expect(kitSignSpy).not.toHaveBeenCalled();
+  });
+
+  it('maps modal close during connect() to ERR_WALLET_REJECTED and rejects empty signedTxXdr', async () => {
+    vi.spyOn(StellarWalletsKit, 'init').mockImplementation(() => undefined);
+    vi.spyOn(StellarWalletsKit, 'authModal').mockRejectedValue({
+      code: -1,
+      message: 'The user closed the modal.',
+    });
+
+    const adapter = createWalletAdapter();
+    await expect(adapter.connect()).rejects.toMatchObject({
+      layer: 'wallet',
+      prdCode: 'ERR_WALLET_REJECTED',
+    });
+
+    vi.spyOn(StellarWalletsKit, 'getNetwork').mockResolvedValue({
+      network: 'TESTNET',
+      networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+    });
+    vi.spyOn(StellarWalletsKit, 'signTransaction').mockResolvedValue({
+      signedTxXdr: '',
+      signerAddress: TESTNET_BUYER,
+    });
+    await expect(
+      adapter.signTransaction('AAAA_DUMMY_XDR', { address: TESTNET_BUYER }),
+    ).rejects.toMatchObject({
+      layer: 'wallet',
+      prdCode: 'ERR_WALLET_UNAVAILABLE',
+    });
   });
 });
