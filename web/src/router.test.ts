@@ -138,9 +138,11 @@ describe('RouteSeal SSR / Component Render Smoke Tests', () => {
 
   it('renders App across all primary routes', () => {
     const homeHtml = renderToStaticMarkup(createElement(App, { initialPath: '/' }));
-    expect(homeHtml).toContain('3-Layer Trust Model');
+    expect(homeHtml).toContain('Verify the route.');
     expect(homeHtml).toContain('CDSFQT7BTU75GMJ7RUDGCY4V76ITV42SFBDCX22HCFJ76Z74DA4I644T');
-    expect(homeHtml).toContain(DEMO_VERIFIED_MANDATE_ID);
+    expect(homeHtml).toContain(`href="/verify/${DEMO_VERIFIED_MANDATE_ID}"`);
+    expect(homeHtml).toContain('Approve the terms.');
+    expect(homeHtml).toContain('Prove the payment.');
 
     const verifyHtml = renderToStaticMarkup(
       createElement(App, { initialPath: `/verify/${DEMO_VERIFIED_MANDATE_ID}` }),
