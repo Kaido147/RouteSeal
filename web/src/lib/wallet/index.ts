@@ -1,6 +1,7 @@
-import { Networks as SdkNetworks } from '@stellar/stellar-sdk';
+import { Networks as SdkNetworks, StrKey } from '@stellar/stellar-sdk';
 import { Networks as KitNetworks, StellarWalletsKit } from '@creit.tech/stellar-wallets-kit';
 import { defaultModules } from '@creit.tech/stellar-wallets-kit/modules/utils';
+import { createRouteSealError, mapRouteSealError } from '../errors/index.ts';
 
 export const STELLAR_TESTNET_PASSPHRASE: string = SdkNetworks.TESTNET;
 
@@ -18,7 +19,62 @@ export interface WalletAdapter {
   connect(): Promise<WalletSession>;
   disconnect(): Promise<void>;
   getAddress(): Promise<string | null>;
+  getNetworkPassphrase?(): Promise<string | null>;
+  checkNetwork?(): Promise<void>;
   signTransaction(xdr: string, opts?: { address?: string }): Promise<{ signedTxXdr: string }>;
+}
+
+/**
+ * Verifies a wallet's reported network passphrase matches Stellar Testnet (T-30, DEC-09).
+ * Throws a structured `ERR_WALLET_NETWORK` error if connected to Mainnet or any other network.
+ */
+export function assertWalletNetworkMatches(
+  networkPassphrase: string,
+  expectedPassphrase: string = STELLAR_TESTNET_PASSPHRASE,
+): void {
+  if (typeof networkPassphrase !== 'string' || networkPassphrase.trim() !== expectedPassphrase) {
+    throw createRouteSealError({
+      layer: 'wallet',
+      prdCode: 'ERR_WALLET_NETWORK',
+      title: 'Wrong Stellar Network',
+      message: 'Your wallet is not connected to Stellar Testnet. Signing is blocked.',
+      recommendedAction: `Switch your Freighter / Varial wallet to Stellar Testnet ("${expectedPassphrase}") and try again.`,
+      technicalDetails: `Expected networkPassphrase="${expectedPassphrase}", got "${String(networkPassphrase)}"`,
+    });
+  }
+}
+
+/**
+ * Validates that a connected wallet session has a valid Testnet G-address
+ * and matches the Stellar Testnet network passphrase (T-30, DEC-09).
+ */
+export function assertTestnetWalletSession(
+  session: WalletSession | null | undefined,
+): asserts session is WalletSession {
+  if (!session || typeof session.address !== 'string' || session.address.trim().length === 0) {
+    throw createRouteSealError({
+      layer: 'wallet',
+      prdCode: 'ERR_WALLET_UNAVAILABLE',
+      title: 'Wallet Not Connected',
+      message: 'Connect a Stellar Testnet wallet before signing transactions.',
+      recommendedAction:
+        'Click "Connect Stellar Wallet (Freighter / Varial)" and select a Stellar Testnet account.',
+      technicalDetails: 'Missing or empty WalletSession address',
+    });
+  }
+
+  if (!StrKey.isValidEd25519PublicKey(session.address)) {
+    throw createRouteSealError({
+      layer: 'wallet',
+      prdCode: 'ERR_WALLET_UNAVAILABLE',
+      title: 'Unsupported Wallet Account',
+      message: 'Connected wallet returned an invalid Stellar public key.',
+      recommendedAction: 'Reconnect a valid Freighter / Varial Stellar Testnet account (G...).',
+      technicalDetails: `Invalid Ed25519 public key returned by wallet: "${session.address}"`,
+    });
+  }
+
+  assertWalletNetworkMatches(session.networkPassphrase, STELLAR_TESTNET_PASSPHRASE);
 }
 
 let kitInitialized = false;
@@ -35,6 +91,29 @@ function ensureKitInitialized(): void {
 }
 
 export function createWalletAdapter(): WalletAdapter {
+  const getNetworkPassphrase = async (): Promise<string | null> => {
+    if (!kitInitialized) {
+      return null;
+    }
+    try {
+      const result = await StellarWalletsKit.getNetwork();
+      return typeof result?.networkPassphrase === 'string' && result.networkPassphrase.trim().length > 0
+        ? result.networkPassphrase.trim()
+        : null;
+    } catch {
+      // Some wallet modules do not expose getNetwork(); caller still pins Testnet passphrase on signTransaction.
+      return null;
+    }
+  };
+
+  const checkNetwork = async (): Promise<void> => {
+    assertWalletNetworkMatches(STELLAR_TESTNET_PASSPHRASE, STELLAR_TESTNET_PASSPHRASE);
+    const activePassphrase = await getNetworkPassphrase();
+    if (activePassphrase !== null) {
+      assertWalletNetworkMatches(activePassphrase, STELLAR_TESTNET_PASSPHRASE);
+    }
+  };
+
   return {
     label: WALLET_CONNECT_LABEL,
     networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
@@ -45,11 +124,18 @@ export function createWalletAdapter(): WalletAdapter {
 
     async connect(): Promise<WalletSession> {
       ensureKitInitialized();
-      const { address } = await StellarWalletsKit.authModal();
-      return {
-        address,
-        networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
-      };
+      try {
+        const { address } = await StellarWalletsKit.authModal();
+        const detectedPassphrase = (await getNetworkPassphrase()) ?? STELLAR_TESTNET_PASSPHRASE;
+        const session: WalletSession = {
+          address,
+          networkPassphrase: detectedPassphrase,
+        };
+        assertTestnetWalletSession(session);
+        return session;
+      } catch (err) {
+        throw createRouteSealError(mapRouteSealError(err));
+      }
     },
 
     async disconnect(): Promise<void> {
@@ -69,13 +155,24 @@ export function createWalletAdapter(): WalletAdapter {
       }
     },
 
-    async signTransaction(xdr: string, opts?: { address?: string }): Promise<{ signedTxXdr: string }> {
+    getNetworkPassphrase,
+    checkNetwork,
+
+    async signTransaction(
+      xdr: string,
+      opts?: { address?: string },
+    ): Promise<{ signedTxXdr: string }> {
       ensureKitInitialized();
-      const result = await StellarWalletsKit.signTransaction(xdr, {
-        networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
-        address: opts?.address,
-      });
-      return { signedTxXdr: result.signedTxXdr };
+      await checkNetwork();
+      try {
+        const result = await StellarWalletsKit.signTransaction(xdr, {
+          networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+          address: opts?.address,
+        });
+        return { signedTxXdr: result.signedTxXdr };
+      } catch (err) {
+        throw createRouteSealError(mapRouteSealError(err));
+      }
     },
   };
 }
