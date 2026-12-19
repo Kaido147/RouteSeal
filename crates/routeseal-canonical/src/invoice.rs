@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -30,14 +30,32 @@ pub struct InvoiceKeyInput {
     pub supplier_invoice_id: String,
 }
 
+fn deserialize_present_schema<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
 /// Input fields for deriving `invoice_digest` (`[u8; 32]`) via RFC 8785 JCS.
 ///
 /// Commits to the exact commercial and routing terms (`recipient`, `route_version`,
-/// `amount_atomic`, `expires_at`, `asset_contract_id`, etc.) with fixed
+/// `amount_atomic`, `expires_at`, `asset_contract_id`, etc.) with
 /// `schema = "routeseal.invoice-digest.v1"`.
+///
+/// When `schema` is `None` (or omitted during JSON deserialization), it defaults to
+/// [`INVOICE_DIGEST_SCHEMA`]. When `Some(...)`, it is validated strictly inside
+/// [`encode_invoice_digest_jcs`]. Explicit JSON `null` or non-string schema values
+/// are rejected at deserialization.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InvoiceDigestInput {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_present_schema"
+    )]
+    pub schema: Option<String>,
     pub network: String,
     pub contract_id: String,
     pub asset_contract_id: String,
@@ -228,9 +246,16 @@ pub fn compute_invoice_key_hex(input: &InvoiceKeyInput) -> Result<String, Canoni
     Ok(hex::encode(compute_invoice_key(input)?))
 }
 
-/// Validates all fields, normalizes `supplierInvoiceId`, and returns the canonical
-/// 11-key RFC 8785 JCS UTF-8 string for `invoice_digest`.
+/// Validates all fields (including optional `schema`), normalizes `supplierInvoiceId`,
+/// and returns the canonical 11-key RFC 8785 JCS UTF-8 string for `invoice_digest`.
 pub fn encode_invoice_digest_jcs(input: &InvoiceDigestInput) -> Result<String, CanonicalError> {
+    let schema = match input.schema.as_deref() {
+        Some(schema) => {
+            validate_schema(schema)?;
+            schema
+        }
+        None => INVOICE_DIGEST_SCHEMA,
+    };
     validate_network(&input.network)?;
     validate_contract_strkey(&input.contract_id, "contractId")?;
     validate_contract_strkey(&input.asset_contract_id, "assetContractId")?;
@@ -267,10 +292,7 @@ pub fn encode_invoice_digest_jcs(input: &InvoiceDigestInput) -> Result<String, C
         Value::String(input.recipient.clone()),
     );
     obj.insert("routeVersion".to_owned(), Value::from(input.route_version));
-    obj.insert(
-        "schema".to_owned(),
-        Value::String(INVOICE_DIGEST_SCHEMA.to_owned()),
-    );
+    obj.insert("schema".to_owned(), Value::String(schema.to_owned()));
     obj.insert(
         "supplierInvoiceId".to_owned(),
         Value::String(normalized_invoice_id),
@@ -313,6 +335,7 @@ mod tests {
 
     fn sample_digest_input() -> InvoiceDigestInput {
         InvoiceDigestInput {
+            schema: None,
             network: TESTNET.to_owned(),
             contract_id: CONTRACT_ID.to_owned(),
             asset_contract_id: ASSET_ID.to_owned(),
@@ -576,11 +599,71 @@ mod tests {
             })
         );
 
-        // schema helper
+        // schema helper & library-boundary validation
         assert!(validate_schema(INVOICE_DIGEST_SCHEMA).is_ok());
         assert_eq!(
             validate_schema("routeseal.invoice-digest.v2"),
             Err(CanonicalError::InvalidSchema)
         );
+    }
+
+    #[test]
+    fn enforces_schema_validation_at_digest_boundary_and_serde_deserialization() {
+        let omitted = sample_digest_input();
+        let mut explicit_v1 = omitted.clone();
+        explicit_v1.schema = Some(INVOICE_DIGEST_SCHEMA.to_owned());
+
+        assert_eq!(
+            encode_invoice_digest_jcs(&omitted).unwrap(),
+            encode_invoice_digest_jcs(&explicit_v1).unwrap()
+        );
+        assert_eq!(
+            compute_invoice_digest(&omitted).unwrap(),
+            compute_invoice_digest(&explicit_v1).unwrap()
+        );
+        assert_eq!(
+            compute_invoice_digest_hex(&omitted).unwrap(),
+            compute_invoice_digest_hex(&explicit_v1).unwrap()
+        );
+
+        for bad_schema in [
+            "",
+            "routeseal.invoice-digest.v2",
+            " routeseal.invoice-digest.v1 ",
+        ] {
+            let mut invalid = sample_digest_input();
+            invalid.schema = Some(bad_schema.to_owned());
+            assert_eq!(
+                encode_invoice_digest_jcs(&invalid),
+                Err(CanonicalError::InvalidSchema)
+            );
+            assert_eq!(
+                compute_invoice_digest(&invalid),
+                Err(CanonicalError::InvalidSchema)
+            );
+            assert_eq!(
+                compute_invoice_digest_hex(&invalid),
+                Err(CanonicalError::InvalidSchema)
+            );
+        }
+
+        // Omitted schema in JSON deserializes to None and round-trips cleanly
+        let base_json = serde_json::to_value(&omitted).unwrap();
+        assert!(base_json.get("schema").is_none());
+        let round_trip: InvoiceDigestInput = serde_json::from_value(base_json.clone()).unwrap();
+        assert_eq!(round_trip.schema, None);
+
+        // Non-string JSON schema values (including explicit null) are rejected by serde
+        for bad_json_schema in [
+            Value::Null,
+            serde_json::json!(123),
+            serde_json::json!(true),
+            serde_json::json!({}),
+        ] {
+            let mut bad_obj = base_json.as_object().unwrap().clone();
+            bad_obj.insert("schema".to_owned(), bad_json_schema);
+            let res: Result<InvoiceDigestInput, _> = serde_json::from_value(Value::Object(bad_obj));
+            assert!(res.is_err());
+        }
     }
 }

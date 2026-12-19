@@ -183,8 +183,11 @@ export function assertValidExpiresAt(expiresAt: number): number {
   return expiresAt;
 }
 
-export function assertValidSchema(schema?: string): typeof INVOICE_DIGEST_SCHEMA {
-  if (schema !== undefined && schema !== INVOICE_DIGEST_SCHEMA) {
+export function assertValidSchema(schema?: unknown): typeof INVOICE_DIGEST_SCHEMA {
+  if (schema === undefined) {
+    return INVOICE_DIGEST_SCHEMA;
+  }
+  if (typeof schema !== 'string' || schema !== INVOICE_DIGEST_SCHEMA) {
     throw new InvoiceValidationError(
       'INVALID_SCHEMA',
       `schema must be "${INVOICE_DIGEST_SCHEMA}"`,

@@ -14,7 +14,6 @@ import {
 } from './normalize.ts';
 import {
   CanonicalInvoiceDigestPayload,
-  INVOICE_DIGEST_SCHEMA,
   INVOICE_KEY_DOMAIN,
   InvoiceCommitmentsResult,
   InvoiceDigestPayloadInput,
@@ -89,6 +88,7 @@ export async function computeInvoiceKey(input: InvoiceKeyInput): Promise<Invoice
 export function buildCanonicalInvoiceDigestPayload(
   input: InvoiceDigestPayloadInput,
 ): CanonicalInvoiceDigestPayload {
+  const schema = assertValidSchema(input.schema);
   const network = assertValidNetwork(input.network);
   const contractId = assertValidContractId(input.contractId, 'contractId');
   const assetContractId = assertValidContractId(input.assetContractId, 'assetContractId');
@@ -98,7 +98,6 @@ export function buildCanonicalInvoiceDigestPayload(
   const amountAtomic = assertValidAmountAtomic(input.amountAtomic);
   const routeVersion = assertValidRouteVersion(input.routeVersion);
   const expiresAt = assertValidExpiresAt(input.expiresAt);
-  const schema = assertValidSchema(input.schema);
   const supplierInvoiceId = normalizeSupplierInvoiceId(input.supplierInvoiceId);
 
   return {
@@ -111,7 +110,7 @@ export function buildCanonicalInvoiceDigestPayload(
     network,
     recipient,
     routeVersion,
-    schema: schema ?? INVOICE_DIGEST_SCHEMA,
+    schema,
     supplierInvoiceId,
   };
 }
