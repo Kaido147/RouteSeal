@@ -178,6 +178,7 @@ export function PayRequestPage({
       payload.assetContractId === appConfig.allowedAssetContractId &&
       !loadingChain &&
       !chainError &&
+      createError?.layer !== 'rpc-storage' &&
       routeMatches(payload, merchant) &&
       !isMerchantRevoked &&
       !recipientTampered &&
@@ -367,6 +368,12 @@ export function PayRequestPage({
               busy={creating}
             />
             <ErrorAlert error={createError} />
+            {createError?.layer === 'rpc-storage' && (
+              <p role="alert" className="warning">
+                Approval status is uncertain. Check the transaction on Stellar Expert before
+                refreshing the route and trying again.
+              </p>
+            )}
             <p className="font-semibold">Approve only · No tokens will move. No funds reserved.</p>
             <div className="actions">
               <Button busy={creating} disabled={!canCreateMandate} onClick={handleCreateMandate}>

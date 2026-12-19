@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { explorerContractUrl, getAppConfig } from '../lib/config.ts';
 import { isNavSectionActive, type AppRoute, type NavSection } from '../lib/router.ts';
 import type { RouteSealUiError } from '../lib/types.ts';
-import { WALLET_CONNECT_LABEL, type WalletSession } from '../lib/wallet/index.ts';
+import type { WalletSession } from '../lib/wallet/index.ts';
 import { ErrorAlert } from './ErrorAlert.tsx';
 
 export interface RoleMismatchWarning {
@@ -56,7 +56,16 @@ export function Layout({
   const readOnly = currentRoute.name === 'verify';
   return (
     <div className="flex min-h-screen flex-col">
-      <a href="#main" className="sr-only focus:not-sr-only focus:p-3">
+      <a
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          const main = document.getElementById('main');
+          main?.focus();
+          main?.scrollIntoView();
+        }}
+        className="sr-only focus:not-sr-only focus:p-3"
+      >
         Skip to content
       </a>
       <div
@@ -142,7 +151,7 @@ export function Layout({
                 className="small outline-btn"
                 onClick={onConnectWallet}
                 busy={isConnectingWallet}
-                aria-label={WALLET_CONNECT_LABEL}
+                aria-label="Connect Stellar Wallet (Freighter / Varial)"
               >
                 <Icon name="wallet" />
                 {isConnectingWallet ? 'Connecting…' : 'Connect wallet'}

@@ -1,15 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, lazy, Suspense, useState } from 'react';
 import { Layout } from './components/Layout.tsx';
 import { mapRouteSealError } from './lib/errors/index.ts';
 import { getCurrentLocationUrl, navigateToPath, parseRoute, type AppRoute } from './lib/router.ts';
 import type { RouteSealUiError } from './lib/types.ts';
-import { createWalletAdapter, type WalletAdapter, type WalletSession } from './lib/wallet/index.ts';
+import type { WalletAdapter, WalletSession } from './lib/wallet/index.ts';
 import { HomePage } from './pages/HomePage.tsx';
-import { IssuerPage } from './pages/IssuerPage.tsx';
-import { MandatePage } from './pages/MandatePage.tsx';
-import { PayRequestPage } from './pages/PayRequestPage.tsx';
-import { SupplierPage } from './pages/SupplierPage.tsx';
-import { VerifyPage } from './pages/VerifyPage.tsx';
+const IssuerPage = lazy(() =>
+  import('./pages/IssuerPage.tsx').then((module) => ({ default: module.IssuerPage })),
+);
+const MandatePage = lazy(() =>
+  import('./pages/MandatePage.tsx').then((module) => ({ default: module.MandatePage })),
+);
+const PayRequestPage = lazy(() =>
+  import('./pages/PayRequestPage.tsx').then((module) => ({ default: module.PayRequestPage })),
+);
+const SupplierPage = lazy(() =>
+  import('./pages/SupplierPage.tsx').then((module) => ({ default: module.SupplierPage })),
+);
+const VerifyPage = lazy(() =>
+  import('./pages/VerifyPage.tsx').then((module) => ({ default: module.VerifyPage })),
+);
 
 export interface AppProps {
   /** Optional initial URL/path override used by SSR and route smoke tests. */
@@ -20,16 +30,12 @@ export function App({ initialPath }: AppProps) {
   const [route, setRoute] = useState<AppRoute>(() =>
     parseRoute(initialPath ?? getCurrentLocationUrl()),
   );
+  const previousRoute = useRef(route);
   const [walletSession, setWalletSession] = useState<WalletSession | null>(null);
   const [isConnectingWallet, setIsConnectingWallet] = useState<boolean>(false);
   const [walletError, setWalletError] = useState<RouteSealUiError | null>(null);
 
-  const walletAdapter: WalletAdapter | null = useMemo(() => {
-    if (typeof window === 'undefined') {
-      return null;
-    }
-    return createWalletAdapter();
-  }, []);
+  const [walletAdapter, setWalletAdapter] = useState<WalletAdapter | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -55,7 +61,10 @@ export function App({ initialPath }: AppProps) {
         verify: 'Verify proof',
         'not-found': 'Page not found',
       }[route.name] + ' · RouteSeal';
-    document.getElementById('main')?.focus({ preventScroll: true });
+    if (previousRoute.current !== route) {
+      previousRoute.current = route;
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
   }, [route]);
   const handleNavigate = useCallback((path: string) => {
     const nextRoute = navigateToPath(path);
@@ -66,12 +75,15 @@ export function App({ initialPath }: AppProps) {
   }, []);
 
   const handleConnectWallet = useCallback(async () => {
-    if (!walletAdapter || isConnectingWallet) return;
+    if (isConnectingWallet) return;
     setWalletSession(null);
     setWalletError(null);
     setIsConnectingWallet(true);
     try {
-      const session = await walletAdapter.connect();
+      const adapter =
+        walletAdapter ?? (await import('./lib/wallet/index.ts')).createWalletAdapter();
+      const session = await adapter.connect();
+      setWalletAdapter(adapter);
       setWalletSession(session);
     } catch (err) {
       setWalletError(mapRouteSealError(err));
@@ -169,7 +181,9 @@ export function App({ initialPath }: AppProps) {
       onDisconnectWallet={() => void handleDisconnectWallet()}
       onDismissWalletError={() => setWalletError(null)}
     >
-      <div key={JSON.stringify(route)}>{renderPage()}</div>
+      <div key={JSON.stringify(route)}>
+        <Suspense fallback={<p role="status">Loading workspace…</p>}>{renderPage()}</Suspense>
+      </div>
     </Layout>
   );
 }

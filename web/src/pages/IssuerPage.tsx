@@ -5,7 +5,7 @@ import { SectionHeader } from '../components/SectionHeader';
 import { WalletPanel } from '../components/WalletPanel';
 import { Field, account, hex, TransactionNotice } from '../components/Field';
 import { signerMatches, reviewedProposal } from '../components/guards';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { getAppConfig } from '../lib/config.ts';
@@ -67,17 +67,20 @@ export function IssuerPage({ walletSession, walletAdapter, onConnectWallet }: Is
   const [rmConfirmed, setRmConfirmed] = useState<boolean>(false);
   const [rmSubmitting, setRmSubmitting] = useState<boolean>(false);
 
+  const configRequest = useRef(0);
   const loadConfig = useCallback(async () => {
+    const request = ++configRequest.current;
     setConfigLoading(true);
     setContractConfig(null);
     setError(null);
     try {
       const cfg = await client.getConfig();
-      setContractConfig(cfg);
+      if (request === configRequest.current) setContractConfig(cfg);
     } catch (err) {
-      setError(mapRouteSealError(err, { method: 'get_config' }));
+      if (request === configRequest.current)
+        setError(mapRouteSealError(err, { method: 'get_config' }));
     } finally {
-      setConfigLoading(false);
+      if (request === configRequest.current) setConfigLoading(false);
     }
   }, [client]);
 
