@@ -28,7 +28,7 @@
     },
     "web:dev": {
       "type": "service",
-      "command": "npm --prefix web run dev -- --port $PASEO_PORT --host 127.0.0.1"
+      "command": "npm --prefix web run dev"
     }
   }
 }
