@@ -2,15 +2,16 @@ mod common;
 
 use common::{TestHarness, INITIAL_LEDGER_TIMESTAMP};
 use routeseal::{
-    derive_mandate_id, DataKey, InvoiceIndex, Mandate, MandateIdPreimage, MandateStatus, Merchant,
-    MerchantStatus, RouteSealError, SettlementReceipt, MANDATE_ID_DOMAIN, MAX_AMOUNT_ATOMIC,
+    derive_mandate_id, DataKey, InvoiceIndex, Mandate, MandateCancelled, MandateCreated,
+    MandateExpired, MandateIdPreimage, MandateSettled, MandateStatus, Merchant, MerchantProposed,
+    MerchantRegistered, MerchantRevoked, MerchantStatus, RouteActivated, RouteProposed,
+    RouteSealError, SettlementReceipt, MANDATE_ID_DOMAIN, MAX_AMOUNT_ATOMIC,
     MAX_EXPIRY_HORIZON_SECS,
 };
 use routeseal_canonical::{compute_invoice_digest, compute_invoice_key, InvoiceDigestInput};
 use soroban_sdk::{
     testutils::{
-        storage::Persistent as _, Address as _, AuthorizedFunction, Events as _, MockAuth,
-        MockAuthInvoke,
+        storage::Persistent as _, Address as _, AuthorizedFunction, MockAuth, MockAuthInvoke,
     },
     xdr::ToXdr,
     Address, BytesN, IntoVal, InvokeError, String as SorobanString, Symbol,
@@ -31,6 +32,16 @@ fn t01_issuer_proposes_and_admin_accepts_merchant_registration() {
     )
     .unwrap()
     .unwrap();
+    h.assert_contract_event(
+        MerchantProposed {
+            merchant_id: merchant_id.clone(),
+            issuer: h.issuer.clone(),
+            admin: h.merchant_admin.clone(),
+            initial_recipient: h.recipient_a.clone(),
+            identity_digest: identity_digest.clone(),
+        },
+        "merchant_proposed",
+    );
 
     let pending = h
         .client()
@@ -50,10 +61,15 @@ fn t01_issuer_proposes_and_admin_accepts_merchant_registration() {
     let merchant: Merchant = h.client().accept_merchant(&merchant_id);
 
     // MerchantRegistered event emitted in the accept_merchant transaction
-    let events = h.env.events().all();
-    assert!(
-        !events.events().is_empty(),
-        "MerchantRegistered event must be emitted"
+    h.assert_contract_event(
+        MerchantRegistered {
+            merchant_id: merchant_id.clone(),
+            issuer: h.issuer.clone(),
+            admin: h.merchant_admin.clone(),
+            recipient: h.recipient_a.clone(),
+            route_version: 1,
+        },
+        "merchant_registered",
     );
 
     assert_eq!(merchant.merchant_id, merchant_id);
@@ -116,6 +132,16 @@ fn t03_unaccepted_or_wrong_admin_merchant_ineligible() {
     )
     .unwrap()
     .unwrap();
+    h.assert_contract_event(
+        MerchantProposed {
+            merchant_id: merchant_id.clone(),
+            issuer: h.issuer.clone(),
+            admin: h.merchant_admin.clone(),
+            initial_recipient: h.recipient_a.clone(),
+            identity_digest: identity_digest.clone(),
+        },
+        "merchant_proposed",
+    );
 
     // Pending merchant cannot be used in create_mandate
     let res_create = h.try_create_mandate_as(
@@ -156,6 +182,16 @@ fn t04_duplicate_pending_or_active_merchant_id_rejected() {
     )
     .unwrap()
     .unwrap();
+    h.assert_contract_event(
+        MerchantProposed {
+            merchant_id: merchant_id.clone(),
+            issuer: h.issuer.clone(),
+            admin: h.merchant_admin.clone(),
+            initial_recipient: h.recipient_a.clone(),
+            identity_digest: identity_digest.clone(),
+        },
+        "merchant_proposed",
+    );
 
     // Duplicate while pending
     let res_dup_pending = h.try_propose_merchant_as(
@@ -237,7 +273,15 @@ fn t06_admin_proposes_and_issuer_approves_route_version_increments() {
     let proposal = h
         .client()
         .propose_route(&merchant_id, &h.recipient_b, &1_u64);
-    assert!(!h.env.events().all().events().is_empty());
+    h.assert_contract_event(
+        RouteProposed {
+            merchant_id: merchant_id.clone(),
+            proposed_by: h.merchant_admin.clone(),
+            proposal_nonce: 1,
+            proposed_recipient: h.recipient_b.clone(),
+        },
+        "route_proposed",
+    );
     assert_eq!(proposal.proposed_recipient, h.recipient_b);
     assert_eq!(proposal.proposal_nonce, 1);
 
@@ -247,7 +291,16 @@ fn t06_admin_proposes_and_issuer_approves_route_version_increments() {
         (merchant_id.clone(), 1_u64).into_val(&h.env),
     );
     let updated = h.client().approve_route(&merchant_id, &1_u64);
-    assert!(!h.env.events().all().events().is_empty());
+    h.assert_contract_event(
+        RouteActivated {
+            merchant_id: merchant_id.clone(),
+            issuer: h.issuer.clone(),
+            prior_version: 1,
+            new_version: 2,
+            new_recipient: h.recipient_b.clone(),
+        },
+        "route_activated",
+    );
     assert_eq!(updated.route_version, 2);
     assert_eq!(updated.active_recipient, h.recipient_b);
     assert!(h.client().get_route_proposal(&merchant_id).is_none());
@@ -318,6 +371,21 @@ fn t08_buyer_creates_mandate_no_funds_moved_deterministic_id() {
         )
         .unwrap()
         .unwrap();
+    h.assert_contract_event(
+        MandateCreated {
+            mandate_id: mandate_id.clone(),
+            buyer: h.buyer.clone(),
+            merchant_id: merchant_id.clone(),
+            invoice_key: invoice_key.clone(),
+            invoice_digest: invoice_digest.clone(),
+            asset: h.asset_id.clone(),
+            amount_atomic: 1_250,
+            recipient: h.recipient_a.clone(),
+            route_version: 1,
+            expires_at,
+        },
+        "mandate_created",
+    );
 
     // Zero funds moved on create_mandate
     assert_eq!(h.token().balance(&h.buyer), buyer_before);
@@ -360,6 +428,11 @@ fn t09_different_user_cannot_create_mandate_for_buyer() {
         &h.bytes32(0xB2),
     );
 
+    h.mint(&h.buyer, 1_000);
+    let expected_mandate_id = h.env.as_contract(&h.contract_id, || {
+        derive_mandate_id(&h.env, &h.buyer, &merchant_id, &invoice_key, 1)
+    });
+
     let res = h.try_create_mandate_as(
         &h.attacker,
         &h.buyer,
@@ -371,10 +444,17 @@ fn t09_different_user_cannot_create_mandate_for_buyer() {
         h.default_expiry(),
     );
     assert_eq!(res, Err(Err(InvokeError::Abort)));
+    h.assert_no_contract_events();
     assert!(h
         .client()
         .get_invoice_index(&h.buyer, &merchant_id, &invoice_key)
         .is_none());
+    assert_eq!(
+        h.client().try_get_mandate(&expected_mandate_id),
+        Err(Ok(RouteSealError::MandateUnknown))
+    );
+    assert_eq!(h.token().balance(&h.buyer), 1_000);
+    assert_eq!(h.token().balance(&h.recipient_a), 0);
 }
 
 #[test]
@@ -572,6 +652,7 @@ fn t13_valid_settlement_with_nested_sac_auth_tree() {
         .client()
         .try_settle_mandate(&mandate_id, &Some(h.recipient_a.clone()));
     assert_eq!(res_unauth, Err(Err(InvokeError::Abort)));
+    h.assert_no_contract_events();
 
     // Valid nested MockAuth tree with sub_invokes for sac.transfer
     h.env.mock_auths(&[MockAuth {
@@ -593,7 +674,20 @@ fn t13_valid_settlement_with_nested_sac_auth_tree() {
         .settle_mandate(&mandate_id, &Some(h.recipient_a.clone()));
 
     // MandateSettled event emitted (check immediately after the settlement call)
-    assert!(!h.env.events().all().events().is_empty());
+    h.assert_contract_event(
+        MandateSettled {
+            mandate_id: mandate_id.clone(),
+            merchant_id: merchant_id.clone(),
+            buyer: h.buyer.clone(),
+            recipient: h.recipient_a.clone(),
+            asset: h.asset_id.clone(),
+            amount_atomic: amount,
+            route_version: 1,
+            invoice_digest: invoice_digest.clone(),
+            settled_ledger: receipt.settled_ledger,
+        },
+        "mandate_settled",
+    );
 
     // Inspect env.auths() to verify nested auth tree
     let recorded_auths = h.env.auths();
@@ -682,6 +776,7 @@ fn t14_settle_with_tampered_expected_recipient_rejected_no_transfer() {
         1_000,
     );
     assert_eq!(res, Err(Ok(RouteSealError::RouteUnauthorized)));
+    h.assert_no_contract_events();
 
     assert_eq!(h.token().balance(&h.buyer), 5_000);
     assert_eq!(h.token().balance(&h.recipient_a), 0);
@@ -722,6 +817,7 @@ fn t15_route_change_makes_prior_mandate_stale_cannot_settle() {
 
     let res = h.try_settle_mandate_as(&h.buyer, &mandate_id, None, &h.buyer, &h.recipient_a, 1_000);
     assert_eq!(res, Err(Ok(RouteSealError::RouteStale)));
+    h.assert_no_contract_events();
 
     let mandate = h.client().get_mandate(&mandate_id);
     assert_eq!(mandate.recipient, h.recipient_a);
@@ -766,6 +862,19 @@ fn t16_route_round_trip_a_b_a_v3_keeps_v1_stale() {
     // v1 mandate MUST remain stale even though active_recipient is A again
     let res = h.try_settle_mandate_as(&h.buyer, &mandate_v1, None, &h.buyer, &h.recipient_a, 1_000);
     assert_eq!(res, Err(Ok(RouteSealError::RouteStale)));
+    h.assert_no_contract_events();
+
+    let mandate = h.client().get_mandate(&mandate_v1);
+    assert_eq!(mandate.status, MandateStatus::Active);
+    assert!(mandate.settled_ledger.is_none());
+    assert!(mandate.settled_at.is_none());
+    assert_eq!(
+        h.client().try_get_receipt(&mandate_v1),
+        Err(Ok(RouteSealError::MandateUnknown))
+    );
+    assert_eq!(h.token().balance(&h.buyer), 5_000);
+    assert_eq!(h.token().balance(&h.recipient_a), 0);
+    assert_eq!(h.token().balance(&h.recipient_b), 0);
 }
 
 #[test]
@@ -799,6 +908,15 @@ fn t17_buyer_cancels_stale_mandate_and_reissues_v2() {
 
     // Cancel m1 to unlock InvoiceIndex
     let cancelled = h.try_cancel_mandate_as(&h.buyer, &m1).unwrap().unwrap();
+    h.assert_contract_event(
+        MandateCancelled {
+            mandate_id: m1.clone(),
+            buyer: h.buyer.clone(),
+            merchant_id: merchant_id.clone(),
+            invoice_key: invoice_key.clone(),
+        },
+        "mandate_cancelled",
+    );
     assert_eq!(cancelled.status, MandateStatus::Cancelled);
 
     // Reissue creates revision == 2 bound to v2 / recipient_b
@@ -889,6 +1007,14 @@ fn t18_revoke_merchant_blocks_unsettled_and_preserves_settled_receipt() {
     h.try_revoke_merchant_as(&h.issuer, &merchant_id)
         .unwrap()
         .unwrap();
+    h.assert_contract_event(
+        MerchantRevoked {
+            merchant_id: merchant_id.clone(),
+            issuer: h.issuer.clone(),
+            ledger: h.env.ledger().sequence(),
+        },
+        "merchant_revoked",
+    );
 
     // Settled receipt r1 preserved
     assert_eq!(h.client().get_receipt(&m1), r1);
@@ -1012,6 +1138,7 @@ fn t20_replay_settlement_rejected_single_transfer_only() {
 
     let res_replay = h.try_settle_mandate_as(&h.buyer, &m1, None, &h.buyer, &h.recipient_a, 1_000);
     assert_eq!(res_replay, Err(Ok(RouteSealError::MandateTerminal)));
+    h.assert_no_contract_events();
     assert_eq!(h.token().balance(&h.recipient_a), 1_000);
     assert_eq!(h.token().balance(&h.buyer), 4_000);
 }
@@ -1082,6 +1209,7 @@ fn t22_insufficient_balance_and_sac_transfer_abort_atomic_rollback() {
 
     let res_insuff = h.try_settle_mandate_as(&h.buyer, &m1, None, &h.buyer, &h.recipient_a, 1_000);
     assert_eq!(res_insuff, Err(Ok(RouteSealError::TokenTransferFailed)));
+    h.assert_no_contract_events();
     assert_eq!(h.client().get_mandate(&m1).status, MandateStatus::Active);
     let idx_a = h
         .client()
@@ -1103,6 +1231,7 @@ fn t22_insufficient_balance_and_sac_transfer_abort_atomic_rollback() {
     let res_sac_abort =
         h.try_settle_mandate_as(&h.buyer, &m1, None, &h.buyer, &h.recipient_a, 1_000);
     assert_eq!(res_sac_abort, Err(Ok(RouteSealError::TokenTransferFailed)));
+    h.assert_no_contract_events();
 
     // Atomic rollback: all storage mutations rolled back
     assert_eq!(h.client().get_mandate(&m1).status, MandateStatus::Active);
@@ -1150,11 +1279,121 @@ fn t23_settlement_uses_immutable_mandate_asset_and_amount() {
         .try_settle_mandate_as(&h.buyer, &m1, None, &h.buyer, &h.recipient_a, 777)
         .unwrap()
         .unwrap();
+    h.assert_contract_event(
+        MandateSettled {
+            mandate_id: m1.clone(),
+            merchant_id: merchant_id.clone(),
+            buyer: h.buyer.clone(),
+            recipient: h.recipient_a.clone(),
+            asset: h.asset_id.clone(),
+            amount_atomic: 777,
+            route_version: 1,
+            invoice_digest: h.bytes32(0x4A),
+            settled_ledger: receipt.settled_ledger,
+        },
+        "mandate_settled",
+    );
     assert_eq!(receipt.asset, h.asset_id);
     assert_eq!(receipt.amount_atomic, 777);
     assert_eq!(receipt.recipient, h.recipient_a);
     assert_eq!(h.token().balance(&h.recipient_a), 777);
     assert_eq!(h.token().balance(&h.buyer), 9_223);
+}
+
+#[test]
+fn t23b_settlement_nested_auth_mismatch_aborts_state_unchanged() {
+    let h = TestHarness::new();
+    let merchant_id = h.bytes32(0x27);
+    let invoice_key = h.bytes32(0x3A);
+    h.register_active_merchant(
+        &merchant_id,
+        &h.merchant_admin,
+        &h.recipient_a,
+        &h.bytes32(0xC0),
+    );
+    h.mint(&h.buyer, 10_000);
+
+    let m1 = h
+        .try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &invoice_key,
+            &h.bytes32(0x4A),
+            &h.asset_id,
+            777,
+            h.default_expiry(),
+        )
+        .unwrap()
+        .unwrap();
+
+    let mandate_before = h.client().get_mandate(&m1);
+    let idx_before = h
+        .client()
+        .get_invoice_index(&h.buyer, &merchant_id, &invoice_key)
+        .unwrap();
+
+    let assert_state_unchanged = || {
+        h.assert_no_contract_events();
+        let mandate_after = h.client().get_mandate(&m1);
+        assert_eq!(mandate_after, mandate_before);
+        assert_eq!(mandate_after.status, MandateStatus::Active);
+        let idx_after = h
+            .client()
+            .get_invoice_index(&h.buyer, &merchant_id, &invoice_key)
+            .unwrap();
+        assert_eq!(idx_after, idx_before);
+        assert_eq!(idx_after.active_mandate, Some(m1.clone()));
+        assert_eq!(idx_after.settled_mandate, None);
+        assert_eq!(
+            h.client().try_get_receipt(&m1),
+            Err(Ok(RouteSealError::MandateUnknown))
+        );
+        assert_eq!(h.token().balance(&h.buyer), 10_000);
+        assert_eq!(h.token().balance(&h.recipient_a), 0);
+        assert_eq!(h.token().balance(&h.attacker), 0);
+    };
+
+    // (a1) Different amount (776 instead of 777) in nested SAC.transfer
+    let res_low_amt = h.try_settle_mandate_as(&h.buyer, &m1, None, &h.buyer, &h.recipient_a, 776);
+    assert_eq!(res_low_amt, Err(Ok(RouteSealError::TokenTransferFailed)));
+    assert_state_unchanged();
+
+    // (a2) Different amount (778 instead of 777) in nested SAC.transfer
+    let res_high_amt = h.try_settle_mandate_as(&h.buyer, &m1, None, &h.buyer, &h.recipient_a, 778);
+    assert_eq!(res_high_amt, Err(Ok(RouteSealError::TokenTransferFailed)));
+    assert_state_unchanged();
+
+    // (b) Different token/asset contract in nested sub_invokes
+    let other_asset = Address::generate(&h.env);
+    let res_wrong_asset = h.try_settle_mandate_with_sub_contract_as(
+        &h.buyer,
+        &m1,
+        None,
+        &other_asset,
+        &h.buyer,
+        &h.recipient_a,
+        777,
+    );
+    assert_eq!(
+        res_wrong_asset,
+        Err(Ok(RouteSealError::TokenTransferFailed))
+    );
+    assert_state_unchanged();
+
+    // (c) Different recipient in nested SAC.transfer
+    let res_wrong_recip = h.try_settle_mandate_as(&h.buyer, &m1, None, &h.buyer, &h.attacker, 777);
+    assert_eq!(
+        res_wrong_recip,
+        Err(Ok(RouteSealError::TokenTransferFailed))
+    );
+    assert_state_unchanged();
+
+    // (d) Inner SAC.transfer auth only without outer RouteSeal.settle_mandate buyer auth
+    let res_inner_only =
+        h.try_settle_mandate_inner_auth_only(&m1, None, &h.buyer, &h.recipient_a, 777);
+    assert_eq!(res_inner_only, Err(Err(InvokeError::Abort)));
+    assert_state_unchanged();
 }
 
 #[test]
@@ -1230,6 +1469,15 @@ fn t25_cancel_before_settlement_unlocks_reissue() {
         .unwrap();
 
     let cancelled = h.try_cancel_mandate_as(&h.buyer, &m1).unwrap().unwrap();
+    h.assert_contract_event(
+        MandateCancelled {
+            mandate_id: m1.clone(),
+            buyer: h.buyer.clone(),
+            merchant_id: merchant_id.clone(),
+            invoice_key: invoice_key.clone(),
+        },
+        "mandate_cancelled",
+    );
     assert_eq!(cancelled.status, MandateStatus::Cancelled);
 
     let idx1 = h
@@ -1299,6 +1547,15 @@ fn t26_expire_mandate_permissionless_after_expiry_and_reissue() {
     h.set_timestamp(exp1);
     h.clear_auths();
     let expired = h.client().try_expire_mandate(&m1).unwrap().unwrap();
+    h.assert_contract_event(
+        MandateExpired {
+            mandate_id: m1.clone(),
+            merchant_id: merchant_id.clone(),
+            invoice_key: invoice_key.clone(),
+            expired_at_ledger: h.env.ledger().sequence(),
+        },
+        "mandate_expired",
+    );
     assert_eq!(expired.status, MandateStatus::Expired);
 
     let idx = h
@@ -1362,12 +1619,13 @@ fn t27_issuer_cannot_withdraw_buyer_funds_or_mutate_mandate() {
     );
     h.mint(&h.buyer, 5_000);
 
+    let invoice_key = h.bytes32(0x3F);
     let m1 = h
         .try_create_mandate_as(
             &h.buyer,
             &h.buyer,
             &merchant_id,
-            &h.bytes32(0x3F),
+            &invoice_key,
             &h.bytes32(0x52),
             &h.asset_id,
             1_000,
@@ -1379,13 +1637,26 @@ fn t27_issuer_cannot_withdraw_buyer_funds_or_mutate_mandate() {
     // Issuer cannot settle_mandate
     let res_settle = h.try_settle_mandate_as(&h.issuer, &m1, None, &h.buyer, &h.recipient_a, 1_000);
     assert_eq!(res_settle, Err(Err(InvokeError::Abort)));
+    h.assert_no_contract_events();
 
     // Issuer cannot cancel_mandate
     let res_cancel = h.try_cancel_mandate_as(&h.issuer, &m1);
     assert_eq!(res_cancel, Err(Err(InvokeError::Abort)));
+    h.assert_no_contract_events();
 
     assert_eq!(h.token().balance(&h.buyer), 5_000);
+    assert_eq!(h.token().balance(&h.recipient_a), 0);
     assert_eq!(h.client().get_mandate(&m1).status, MandateStatus::Active);
+    let idx = h
+        .client()
+        .get_invoice_index(&h.buyer, &merchant_id, &invoice_key)
+        .unwrap();
+    assert_eq!(idx.active_mandate, Some(m1.clone()));
+    assert_eq!(idx.settled_mandate, None);
+    assert_eq!(
+        h.client().try_get_receipt(&m1),
+        Err(Ok(RouteSealError::MandateUnknown))
+    );
 }
 
 #[test]
@@ -1521,4 +1792,336 @@ fn t29_persistent_storage_ttl_extended_for_settled_locks_and_receipt() {
         assert_eq!(ttl_index, expected_ceiling);
         assert_eq!(ttl_receipt, expected_ceiling);
     });
+}
+
+#[test]
+fn p1_unauthorized_revoke_merchant_rejected_state_unchanged() {
+    let h = TestHarness::new();
+    let merchant_id = h.bytes32(0x61);
+    h.register_active_merchant(
+        &merchant_id,
+        &h.merchant_admin,
+        &h.recipient_a,
+        &h.bytes32(0xD1),
+    );
+
+    let pending_proposal = h
+        .try_propose_route_as(&h.merchant_admin, &merchant_id, &h.recipient_b, 1)
+        .unwrap()
+        .unwrap();
+
+    // Unmocked revoke_merchant aborts
+    h.clear_auths();
+    assert_eq!(
+        h.client().try_revoke_merchant(&merchant_id),
+        Err(Err(InvokeError::Abort))
+    );
+    h.assert_no_contract_events();
+
+    // Attacker, merchant admin, and buyer cannot revoke_merchant
+    for bad_signer in [&h.attacker, &h.merchant_admin, &h.buyer] {
+        assert_eq!(
+            h.try_revoke_merchant_as(bad_signer, &merchant_id),
+            Err(Err(InvokeError::Abort))
+        );
+        h.assert_no_contract_events();
+    }
+
+    // Merchant stays Active and pending RouteProposal remains intact
+    let merchant_before = h.client().get_merchant(&merchant_id);
+    assert_eq!(merchant_before.status, MerchantStatus::Active);
+    assert_eq!(
+        h.client().get_route_proposal(&merchant_id),
+        Some(pending_proposal)
+    );
+
+    // Authorized issuer revoke_merchant clears pending RouteProposal and sets Revoked
+    h.try_revoke_merchant_as(&h.issuer, &merchant_id)
+        .unwrap()
+        .unwrap();
+    h.assert_contract_event(
+        MerchantRevoked {
+            merchant_id: merchant_id.clone(),
+            issuer: h.issuer.clone(),
+            ledger: h.env.ledger().sequence(),
+        },
+        "merchant_revoked",
+    );
+
+    assert_eq!(
+        h.client().get_merchant(&merchant_id).status,
+        MerchantStatus::Revoked
+    );
+    assert!(h.client().get_route_proposal(&merchant_id).is_none());
+}
+
+#[test]
+fn p1_supplier_admin_cannot_cancel_or_settle_buyer_mandate() {
+    let h = TestHarness::new();
+    let merchant_id = h.bytes32(0x62);
+    let invoice_key = h.bytes32(0x72);
+    h.register_active_merchant(
+        &merchant_id,
+        &h.merchant_admin,
+        &h.recipient_a,
+        &h.bytes32(0xD2),
+    );
+    h.mint(&h.buyer, 5_000);
+
+    let m1 = h
+        .try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &invoice_key,
+            &h.bytes32(0x82),
+            &h.asset_id,
+            1_000,
+            h.default_expiry(),
+        )
+        .unwrap()
+        .unwrap();
+
+    // Merchant admin cannot cancel buyer's mandate
+    let res_cancel = h.try_cancel_mandate_as(&h.merchant_admin, &m1);
+    assert_eq!(res_cancel, Err(Err(InvokeError::Abort)));
+    h.assert_no_contract_events();
+
+    // Merchant admin cannot settle buyer's mandate with admin's own MockAuth
+    let res_settle = h.try_settle_mandate_as(
+        &h.merchant_admin,
+        &m1,
+        None,
+        &h.buyer,
+        &h.recipient_a,
+        1_000,
+    );
+    assert_eq!(res_settle, Err(Err(InvokeError::Abort)));
+    h.assert_no_contract_events();
+
+    // Mandate, invoice index, receipt, and balances remain unchanged
+    assert_eq!(h.client().get_mandate(&m1).status, MandateStatus::Active);
+    let idx = h
+        .client()
+        .get_invoice_index(&h.buyer, &merchant_id, &invoice_key)
+        .unwrap();
+    assert_eq!(idx.active_mandate, Some(m1.clone()));
+    assert_eq!(idx.settled_mandate, None);
+    assert_eq!(
+        h.client().try_get_receipt(&m1),
+        Err(Ok(RouteSealError::MandateUnknown))
+    );
+    assert_eq!(h.token().balance(&h.buyer), 5_000);
+    assert_eq!(h.token().balance(&h.recipient_a), 0);
+    assert_eq!(h.token().balance(&h.merchant_admin), 0);
+}
+
+#[test]
+fn p1_stale_and_expired_locks_block_reissue_until_finalized() {
+    let h = TestHarness::new();
+    let merchant_id = h.bytes32(0x63);
+    let invoice_key_stale = h.bytes32(0x73);
+    let invoice_key_exp = h.bytes32(0x74);
+    h.register_active_merchant(
+        &merchant_id,
+        &h.merchant_admin,
+        &h.recipient_a,
+        &h.bytes32(0xD3),
+    );
+
+    // (a) Derived-Stale lock blocks reissue until explicit cancel_mandate
+    let m_stale = h
+        .try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &invoice_key_stale,
+            &h.bytes32(0x83),
+            &h.asset_id,
+            1_000,
+            h.default_expiry(),
+        )
+        .unwrap()
+        .unwrap();
+    h.rotate_route(&merchant_id, &h.merchant_admin, &h.recipient_b, 1);
+
+    let res_reissue_stale = h.try_create_mandate_as(
+        &h.buyer,
+        &h.buyer,
+        &merchant_id,
+        &invoice_key_stale,
+        &h.bytes32(0x84),
+        &h.asset_id,
+        1_000,
+        h.default_expiry(),
+    );
+    assert_eq!(res_reissue_stale, Err(Ok(RouteSealError::MandateExists)));
+
+    // (b) Past-expiry lock blocks reissue until explicit expire_mandate or cancel_mandate
+    let exp = h.now() + 100;
+    let m_exp = h
+        .try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &invoice_key_exp,
+            &h.bytes32(0x85),
+            &h.asset_id,
+            1_000,
+            exp,
+        )
+        .unwrap()
+        .unwrap();
+    h.set_timestamp(exp + 1);
+
+    let res_reissue_exp = h.try_create_mandate_as(
+        &h.buyer,
+        &h.buyer,
+        &merchant_id,
+        &invoice_key_exp,
+        &h.bytes32(0x86),
+        &h.asset_id,
+        1_000,
+        h.now() + 500,
+    );
+    assert_eq!(res_reissue_exp, Err(Ok(RouteSealError::MandateExists)));
+
+    // Explicit finalization unlocks reissue at revision 2
+    h.try_cancel_mandate_as(&h.buyer, &m_stale)
+        .unwrap()
+        .unwrap();
+    let m_stale_v2 = h
+        .try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &invoice_key_stale,
+            &h.bytes32(0x87),
+            &h.asset_id,
+            1_000,
+            h.now() + 500,
+        )
+        .unwrap()
+        .unwrap();
+    assert_ne!(m_stale_v2, m_stale);
+
+    h.clear_auths();
+    h.client().try_expire_mandate(&m_exp).unwrap().unwrap();
+    let m_exp_v2 = h
+        .try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &invoice_key_exp,
+            &h.bytes32(0x88),
+            &h.asset_id,
+            1_000,
+            h.now() + 500,
+        )
+        .unwrap()
+        .unwrap();
+    assert_ne!(m_exp_v2, m_exp);
+}
+
+#[test]
+fn p1_proposal_nonce_and_timestamp_boundaries() {
+    let h = TestHarness::new();
+    let merchant_id = h.bytes32(0x64);
+    h.register_active_merchant(
+        &merchant_id,
+        &h.merchant_admin,
+        &h.recipient_a,
+        &h.bytes32(0xD4),
+    );
+
+    // proposal_nonce == u64::MAX accepted and cannot be overwritten
+    let max_prop = h
+        .try_propose_route_as(&h.merchant_admin, &merchant_id, &h.recipient_b, u64::MAX)
+        .unwrap()
+        .unwrap();
+    assert_eq!(max_prop.proposal_nonce, u64::MAX);
+
+    let res_overwrite_same =
+        h.try_propose_route_as(&h.merchant_admin, &merchant_id, &h.attacker, u64::MAX);
+    assert_eq!(
+        res_overwrite_same,
+        Err(Ok(RouteSealError::RouteProposalInvalid))
+    );
+
+    let res_overwrite_smaller =
+        h.try_propose_route_as(&h.merchant_admin, &merchant_id, &h.attacker, 1);
+    assert_eq!(
+        res_overwrite_smaller,
+        Err(Ok(RouteSealError::RouteProposalInvalid))
+    );
+
+    let approved = h
+        .try_approve_route_as(&h.issuer, &merchant_id, u64::MAX)
+        .unwrap()
+        .unwrap();
+    assert_eq!(approved.route_version, 2);
+    assert_eq!(approved.active_recipient, h.recipient_b);
+
+    // Minimum valid future expiry: expires_at == now + 1 accepted
+    let now = h.now();
+    let m_min_exp = h
+        .try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &h.bytes32(0x75),
+            &h.bytes32(0x89),
+            &h.asset_id,
+            100,
+            now + 1,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(h.client().get_mandate(&m_min_exp).expires_at, now + 1);
+
+    // Near u64::MAX timestamps handled safely without overflow panic
+    assert_eq!(
+        h.try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &h.bytes32(0x76),
+            &h.bytes32(0x8A),
+            &h.asset_id,
+            100,
+            u64::MAX,
+        ),
+        Err(Ok(RouteSealError::InvalidExpiry))
+    );
+
+    h.set_timestamp(u64::MAX - 10);
+    let m_near_max = h
+        .try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &h.bytes32(0x77),
+            &h.bytes32(0x8B),
+            &h.asset_id,
+            100,
+            u64::MAX,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(h.client().get_mandate(&m_near_max).expires_at, u64::MAX);
+
+    h.set_timestamp(u64::MAX);
+    assert_eq!(
+        h.try_create_mandate_as(
+            &h.buyer,
+            &h.buyer,
+            &merchant_id,
+            &h.bytes32(0x78),
+            &h.bytes32(0x8C),
+            &h.asset_id,
+            100,
+            u64::MAX,
+        ),
+        Err(Ok(RouteSealError::InvalidExpiry))
+    );
 }
