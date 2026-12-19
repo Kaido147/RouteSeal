@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { Button } from '../components/Button';
+import { AddressChip } from '../components/AddressChip';
+import { Card, Fact } from '../components/Card';
+import { SectionHeader } from '../components/SectionHeader';
+import { WalletPanel } from '../components/WalletPanel';
+import { distinctRecipient } from '../components/guards';
+import { TransactionNotice, hex, Field, account } from '../components/Field';
+import { useNow } from '../components/useNow';
+import { useCallback, useEffect, useRef, useMemo, useState, type FormEvent } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { DEFAULT_ASSET_DECIMALS, formatAtomicToDecimal } from '../lib/amount/index.ts';
-import { explorerAccountUrl, explorerTxUrl, getAppConfig } from '../lib/config.ts';
+import { getAppConfig } from '../lib/config.ts';
 import { createRouteSealClient, type SacBalanceResult } from '../lib/contract/index.ts';
 import { mapRouteSealError } from '../lib/errors/index.ts';
 import {
@@ -24,33 +32,30 @@ export interface MandatePageProps {
   onNavigate: (path: string) => void;
 }
 
-const STATUS_DISCLOSURE: Record<
-  DerivedMandateStatus,
-  { headline: string; className: string }
-> = {
+const STATUS_DISCLOSURE: Record<DerivedMandateStatus, { headline: string; className: string }> = {
   Active: {
     headline: 'Approved — Not Paid (No funds reserved)',
-    className: 'border-sky-500/40 bg-sky-950/30 text-sky-100',
+    className: 'notice',
   },
   Stale: {
     headline: 'Route Updated — Stale Mandate (Cannot Settle)',
-    className: 'border-amber-500/50 bg-amber-950/35 text-amber-100',
+    className: 'warning',
   },
   Blocked: {
     headline: 'Merchant Revoked — Blocked',
-    className: 'border-rose-500/50 bg-rose-950/40 text-rose-100',
+    className: 'failure',
   },
   Expired: {
     headline: 'Approval Expired — Cannot Settle',
-    className: 'border-slate-600 bg-slate-900/70 text-slate-200',
+    className: 'warning',
   },
   Settled: {
     headline: 'Settled — Direct Atomic Transfer Complete on Stellar Testnet',
-    className: 'border-emerald-500/45 bg-emerald-950/30 text-emerald-100',
+    className: 'success',
   },
   Cancelled: {
     headline: 'Cancelled — Closed Without Payment',
-    className: 'border-slate-700 bg-slate-900/60 text-slate-300',
+    className: 'notice',
   },
 };
 
@@ -87,18 +92,28 @@ export function MandatePage({
   const [testingTampered, setTestingTampered] = useState<boolean>(false);
   const [tamperedError, setTamperedError] = useState<RouteSealUiError | null>(null);
 
-  const lookupInputId = useId();
-  const tamperedAddressInputId = useId();
+  const [review, setReview] = useState(false);
+  const sequence = useRef(0);
+  const busy = settling || expiring || cancelling || testingTampered;
+  useEffect(() => {
+    setReview(false);
+  }, [walletSession]);
+  useEffect(() => {
+    if (review) document.getElementById('final-review')?.focus();
+  }, [review]);
 
   const loadMandateState = useCallback(
     async (targetId: string) => {
       const cleanId = targetId.trim();
       if (!cleanId) return;
+      const request = ++sequence.current;
+      setReview(false);
+      setMandate(null);
       setLoading(true);
       setError(null);
       try {
         const m = await client.getMandate(cleanId);
-        setMandate(m);
+        if (request !== sequence.current) return;
         if (!m) {
           setMerchant(null);
           setInvoiceIndex(null);
@@ -114,15 +129,18 @@ export function MandatePage({
           client.getSacBalance(m.buyer).catch(() => null),
           client.getSacBalance(m.recipient).catch(() => null),
         ]);
+        if (request !== sequence.current) return;
+        setMandate(m);
         setMerchant(merch);
         setInvoiceIndex(idx);
         setReceipt(rec);
         setBuyerBalance(bBal);
         setRecipientBalance(rBal);
       } catch (err) {
-        setError(mapRouteSealError(err, { method: 'get_mandate' }));
+        if (request === sequence.current)
+          setError(mapRouteSealError(err, { method: 'get_mandate' }));
       } finally {
-        setLoading(false);
+        if (request === sequence.current) setLoading(false);
       }
     },
     [client],
@@ -139,20 +157,40 @@ export function MandatePage({
     e.preventDefault();
     const id = lookupInput.trim();
     if (!id) return;
+    if (id === mandateId) {
+      void loadMandateState(id);
+      return;
+    }
     onNavigate(`/mandates/${encodeURIComponent(id)}`);
   };
 
-  const nowUnix = Math.floor(Date.now() / 1000);
+  const nowUnix = useNow();
   const derivedStatus = mandate ? deriveMandateStatus(mandate, merchant, nowUnix) : null;
-  const isBuyerMatch = Boolean(walletSession && mandate) && walletSession?.address === mandate?.buyer;
-  const canExpireOnChain = Boolean(mandate && mandate.status === 'Active' && nowUnix >= mandate.expiresAt);
+  const isBuyerMatch =
+    Boolean(walletSession && mandate) && walletSession?.address === mandate?.buyer;
+  const canExpireOnChain = Boolean(
+    mandate && mandate.status === 'Active' && nowUnix >= mandate.expiresAt,
+  );
 
+  const eligible =
+    derivedStatus === 'Active' &&
+    merchant?.status === 'Active' &&
+    mandate?.recipient === merchant.activeRecipient &&
+    mandate?.asset === appConfig.allowedAssetContractId &&
+    isBuyerMatch &&
+    !canExpireOnChain;
+  const unknown = error?.layer === 'rpc-storage';
+  const locked = loading || busy || unknown;
+  const demoAllowed =
+    !!mandate && eligible && distinctRecipient(tamperedAddress, mandate.recipient);
   const handleSettle = async () => {
     if (!walletSession) {
       onConnectWallet();
       return;
     }
-    if (!mandate) return;
+    if (!mandate || locked || !eligible || !review || mandate.expiresAt <= Date.now() / 1000)
+      return;
+    setReview(false);
     setError(null);
     setTxNotice(null);
     setSettling(true);
@@ -179,7 +217,7 @@ export function MandatePage({
       onConnectWallet();
       return;
     }
-    if (!mandate) return;
+    if (!mandate || locked || !isBuyerMatch || mandate.status !== 'Active') return;
     setError(null);
     setTxNotice(null);
     setCancelling(true);
@@ -205,7 +243,7 @@ export function MandatePage({
       onConnectWallet();
       return;
     }
-    if (!mandate) return;
+    if (!mandate || locked || !canExpireOnChain) return;
     setError(null);
     setTxNotice(null);
     setExpiring(true);
@@ -232,15 +270,20 @@ export function MandatePage({
       onConnectWallet();
       return;
     }
-    if (!mandate || !tamperedAddress.trim()) return;
+    if (!mandate || !demoAllowed || locked || review || mandate.expiresAt <= Date.now() / 1000)
+      return;
     setTamperedError(null);
     setTestingTampered(true);
     try {
-      await client.settleMandate(
+      const result = await client.settleMandate(
         walletSession.address,
         mandate.mandateId,
         tamperedAddress.trim(),
       );
+      setTxNotice({
+        message: 'Unexpected settlement response. Inspect the transaction.',
+        txHash: result.txHash,
+      });
     } catch (err) {
       setTamperedError(mapRouteSealError(err, { method: 'settle_mandate' }));
     } finally {
@@ -250,326 +293,251 @@ export function MandatePage({
     }
   };
 
+  const amount = mandate
+    ? formatAtomicToDecimal(mandate.amountAtomic, DEFAULT_ASSET_DECIMALS) + ' RSDEMO'
+    : '';
   return (
-    <div className="space-y-6">
-      <header className="flex flex-col gap-3 border-b border-slate-800 pb-5 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-white">Mandate Settlement &amp; Lifecycle</h1>
-          <p className="mt-1 text-sm text-slate-300">
-            Inspect live on-chain mandate state, execute buyer-signed atomic settlement, or cancel /
-            expire stale approvals.
-          </p>
-        </div>
-
-        {mandateId && (
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void loadMandateState(mandateId)}
-              disabled={loading}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
-            >
-              {loading ? 'Refreshing…' : 'Refresh State'}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onNavigate(
-                  `/verify/${encodeURIComponent(mandateId)}${txNotice ? `?tx=${encodeURIComponent(txNotice.txHash)}` : ''}`,
-                )
-              }
-              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-            >
-              Open in Proof Verifier →
-            </button>
-          </div>
-        )}
-      </header>
-
-      {/* Mandate Lookup Form */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-        <form onSubmit={handleLookupSubmit} className="flex flex-col gap-2 sm:flex-row">
-          <label htmlFor={lookupInputId} className="sr-only">
-            Mandate ID (64-char hex)
-          </label>
-          <input
-            id={lookupInputId}
-            type="text"
-            value={lookupInput}
-            onChange={(e) => setLookupInput(e.target.value)}
-            placeholder="Enter 64-char hex Mandate ID"
-            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!lookupInput.trim()}
-            className="shrink-0 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
+    <div className="mx-auto max-w-[800px] space-y-5">
+      <SectionHeader
+        kicker="Buyer · Step 2 of 2"
+        title="Mandate details"
+        description="Inspect the recorded approval and its current status. Only settlement transfers tokens."
+      />
+      {!review && (
+        <Card>
+          <form
+            onSubmit={handleLookupSubmit}
+            className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start"
           >
-            Load Mandate
-          </button>
-        </form>
-      </section>
-
-      <ErrorAlert error={error} onDismiss={() => setError(null)} />
-
-      {txNotice && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4 text-xs text-emerald-100"
-        >
-          <p className="font-semibold text-emerald-200">{txNotice.message}</p>
-          <p className="mt-1 break-all font-mono">
-            Tx:{' '}
-            <a
-              href={explorerTxUrl(txNotice.txHash, appConfig.explorerBaseUrl)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-sky-300 underline hover:text-sky-200"
-            >
-              {txNotice.txHash}
-            </a>
-          </p>
-        </div>
+            <Field
+              label="Mandate ID"
+              pattern={hex}
+              value={lookupInput}
+              change={setLookupInput}
+              disabled={busy || loading}
+            />
+            <Button className="outline-btn sm:mt-7" type="submit" disabled={busy || loading}>
+              {lookupInput === mandateId && mandateId ? 'Refresh' : 'Open mandate'}
+            </Button>
+          </form>
+        </Card>
       )}
-
-      {!loading && mandateId && !mandate && !error && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-5 text-sm text-slate-300">
-          No mandate found on Stellar Testnet for{' '}
-          <code className="break-all font-mono">{mandateId}</code>.
-        </div>
+      {loading && <p role="status">Reading mandate and balances…</p>}
+      <ErrorAlert error={error} />
+      <TransactionNotice notice={txNotice} />
+      {busy && <p role="status">Awaiting wallet and network confirmation or refreshing records…</p>}
+      {!mandate && !loading && mandateId && !error && (
+        <p className="warning">No mandate loaded for this ID.</p>
       )}
-
       {mandate && derivedStatus && (
-        <div className="space-y-6">
-          {/* Status Disclosure Banner */}
-          <section
-            className={`rounded-xl border p-5 ${STATUS_DISCLOSURE[derivedStatus].className}`}
-          >
+        <>
+          <Card className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <StatusBadge status={derivedStatus} />
-                <h2 className="text-base font-semibold text-white">
-                  {STATUS_DISCLOSURE[derivedStatus].headline}
-                </h2>
-              </div>
-              {derivedStatus === 'Settled' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onNavigate(
-                      `/verify/${encodeURIComponent(mandate.mandateId)}${txNotice ? `?tx=${encodeURIComponent(txNotice.txHash)}` : ''}`,
-                    )
-                  }
-                  className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                >
-                  View Verified Settlement Proof →
-                </button>
-              )}
+              <h2 tabIndex={-1} id="final-review">
+                {review ? 'Confirm direct payment' : 'Payment authorization'}
+              </h2>
+              <StatusBadge status={derivedStatus} />
             </div>
-          </section>
-
-          {/* Mandate Details & Live Balances */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5 lg:col-span-2">
-              <h3 className="text-sm font-semibold text-white">On-Chain Mandate Details</h3>
-              <dl className="mt-3 divide-y divide-slate-800/80 text-xs">
-                <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                  <dt className="text-slate-400">Amount ({appConfig.allowedAssetLabel})</dt>
-                  <dd className="font-mono text-sm font-semibold text-white">
-                    {formatAtomicToDecimal(mandate.amountAtomic, DEFAULT_ASSET_DECIMALS)}{' '}
-                    {appConfig.allowedAssetCode}
-                  </dd>
-                </div>
-                <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                  <dt className="text-slate-400">Immutable Recipient</dt>
-                  <dd className="break-all font-mono text-emerald-200">
-                    <a
-                      href={explorerAccountUrl(mandate.recipient, appConfig.explorerBaseUrl)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline hover:text-emerald-100"
+            {unknown ? (
+              <div className="warning" role="alert">
+                Transaction outcome unknown. Check the transaction and refresh this mandate before
+                retrying.
+              </div>
+            ) : (
+              <p className={STATUS_DISCLOSURE[derivedStatus].className}>
+                {STATUS_DISCLOSURE[derivedStatus].headline}
+              </p>
+            )}
+            {derivedStatus === 'Stale' && (
+              <p>Cancel this mandate and request fresh instructions before approving again.</p>
+            )}
+            {!merchant && (
+              <p className="warning">Current supplier unavailable. Settlement is blocked.</p>
+            )}
+            <p className="amount">{amount}</p>
+            <dl className="facts">
+              <Fact label="Approved recipient">
+                <AddressChip label="recipient" value={mandate.recipient} />
+              </Fact>
+              <Fact label="Buyer">
+                <AddressChip label="buyer" value={mandate.buyer} />
+              </Fact>
+              <Fact label="Merchant ID">
+                <AddressChip label="merchant ID" value={mandate.merchantId} />
+              </Fact>
+              <Fact label="Approved route">v{mandate.routeVersion}</Fact>
+              {merchant && (
+                <Fact label="Current route">
+                  v{merchant.routeVersion} · {merchant.status}
+                  <br />
+                  <AddressChip value={merchant.activeRecipient} />
+                </Fact>
+              )}
+              <Fact label="Expiration">{new Date(mandate.expiresAt * 1000).toUTCString()}</Fact>
+              <Fact label="Asset">{appConfig.allowedAssetLabel} · Stellar Testnet</Fact>
+              <Fact label="Asset issuer">
+                <AddressChip value={appConfig.allowedAssetIssuer} />
+              </Fact>
+              <Fact label="Token contract">
+                <AddressChip value={mandate.asset} />
+              </Fact>
+            </dl>
+            {mandate.status === 'Active' && (
+              <>
+                <WalletPanel
+                  role="buyer"
+                  account={walletSession?.address}
+                  required={mandate.buyer}
+                  connect={onConnectWallet}
+                  busy={busy}
+                />
+                {canExpireOnChain && (
+                  <p className="warning">
+                    Deadline elapsed. This approval still needs to be closed on-chain. Any connected
+                    signer can record expiry.
+                  </p>
+                )}
+                {review ? (
+                  <div className="space-y-4">
+                    <p className="warning">
+                      Signing transfers {amount} directly from the buyer to the stored recipient on
+                      Stellar Testnet. RouteSeal cannot redirect or reverse the transfer.
+                    </p>
+                    <div className="actions">
+                      <Button disabled={!eligible || locked} onClick={handleSettle}>
+                        Pay approved recipient
+                      </Button>
+                      <Button
+                        className="outline-btn"
+                        onClick={() => {
+                          setReview(false);
+                          requestAnimationFrame(() => document.getElementById('review')?.focus());
+                        }}
+                      >
+                        Return to mandate
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="actions">
+                    {derivedStatus === 'Active' && (
+                      <Button
+                        id="review"
+                        disabled={!eligible || locked}
+                        onClick={() => setReview(true)}
+                      >
+                        Review payment
+                      </Button>
+                    )}
+                    <Button
+                      className="outline-btn"
+                      disabled={!isBuyerMatch || locked}
+                      onClick={handleCancel}
                     >
-                      {mandate.recipient}
-                    </a>
-                  </dd>
-                </div>
-                <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                  <dt className="text-slate-400">Buyer</dt>
-                  <dd className="break-all font-mono text-slate-200">{mandate.buyer}</dd>
-                </div>
-                <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                  <dt className="text-slate-400">Route Version</dt>
-                  <dd className="font-mono text-slate-200">
-                    Mandate v{mandate.routeVersion}
-                    {merchant ? ` (Merchant active v${merchant.routeVersion})` : ''}
-                  </dd>
-                </div>
-                <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                  <dt className="text-slate-400">Invoice Key</dt>
-                  <dd className="break-all font-mono text-slate-300">{mandate.invoiceKey}</dd>
-                </div>
-                <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                  <dt className="text-slate-400">Invoice Digest</dt>
-                  <dd className="break-all font-mono text-slate-300">{mandate.invoiceDigest}</dd>
-                </div>
-                <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                  <dt className="text-slate-400">Expiry</dt>
-                  <dd className="font-mono text-slate-200">
-                    {new Date(mandate.expiresAt * 1000).toISOString()} ({mandate.expiresAt})
-                  </dd>
-                </div>
-                {invoiceIndex && (
-                  <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                    <dt className="text-slate-400">InvoiceIndex</dt>
-                    <dd className="font-mono text-slate-300">
-                      revision={invoiceIndex.revision} ·{' '}
-                      {invoiceIndex.settledMandate ? 'Settled' : 'Unsettled'}
-                    </dd>
+                      Cancel mandate
+                    </Button>
+                    {canExpireOnChain && (
+                      <Button
+                        className="outline-btn"
+                        disabled={!walletSession || locked}
+                        onClick={handleExpire}
+                      >
+                        Record expiry
+                      </Button>
+                    )}
                   </div>
                 )}
-              </dl>
-            </section>
-
-            {/* Live SAC Balances */}
-            <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5 space-y-4">
-              <h3 className="text-sm font-semibold text-white">Live Testnet RSDEMO Balances</h3>
-              <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs">
-                <div className="text-slate-400">Buyer Balance</div>
-                <div className="mt-1 font-mono text-base font-semibold text-white">
-                  {buyerBalance
-                    ? buyerBalance.hasTrustline
-                      ? `${formatAtomicToDecimal(buyerBalance.balanceAtomic, DEFAULT_ASSET_DECIMALS)} ${appConfig.allowedAssetCode}`
-                      : 'No RSDEMO trustline'
-                    : '—'}
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs">
-                <div className="text-slate-400">Recipient Balance</div>
-                <div className="mt-1 font-mono text-base font-semibold text-white">
-                  {recipientBalance
-                    ? recipientBalance.hasTrustline
-                      ? `${formatAtomicToDecimal(recipientBalance.balanceAtomic, DEFAULT_ASSET_DECIMALS)} ${appConfig.allowedAssetCode}`
-                      : 'No RSDEMO trustline'
-                    : '—'}
-                </div>
-              </div>
-            </section>
-          </div>
-
-          {/* Buyer Actions */}
-          <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5 space-y-4">
-            <h3 className="text-sm font-semibold text-white">Mandate Actions</h3>
-
-            {walletSession && !isBuyerMatch && (
-              <div
-                role="alert"
-                className="rounded-lg border border-amber-500/40 bg-amber-950/35 px-3.5 py-2.5 text-xs text-amber-100"
-              >
-                <strong>Buyer Signer Guard:</strong> Connected wallet (
-                <code className="break-all font-mono">{walletSession.address}</code>) is not the
-                mandate buyer (<code className="break-all font-mono">{mandate.buyer}</code>).
-              </div>
+              </>
             )}
-
-            <div className="flex flex-wrap items-center gap-3">
+            {mandate.status === 'Settled' && (
+              <Button onClick={() => onNavigate('/verify/' + mandate.mandateId)}>
+                Verify proof
+              </Button>
+            )}
+          </Card>
+          {!review && (
+            <>
+              <details className="card">
+                <summary>Balances, invoice and settlement evidence</summary>
+                <dl className="facts">
+                  {(
+                    [
+                      ['Buyer', buyerBalance],
+                      ['Recipient', recipientBalance],
+                    ] as const
+                  ).map(([label, b]) => (
+                    <Fact key={label} label={label + ' balance'}>
+                      <code>
+                        {!b
+                          ? 'Unavailable'
+                          : b.hasTrustline
+                            ? formatAtomicToDecimal(b.balanceAtomic) + ' RSDEMO'
+                            : 'No RSDEMO trustline'}
+                      </code>
+                    </Fact>
+                  ))}
+                  <Fact label="Mandate ID">
+                    <AddressChip value={mandate.mandateId} />
+                  </Fact>
+                  <Fact label="Invoice key">
+                    <AddressChip value={mandate.invoiceKey} />
+                  </Fact>
+                  <Fact label="Invoice digest">
+                    <AddressChip value={mandate.invoiceDigest} />
+                  </Fact>
+                  <Fact label="Invoice revision">{invoiceIndex?.revision ?? 'Unavailable'}</Fact>
+                  <Fact label="Created ledger">
+                    <code>{mandate.createdLedger}</code>
+                  </Fact>
+                  {receipt && (
+                    <>
+                      <Fact label="Settlement ledger">
+                        <code>{receipt.settledLedger}</code>
+                      </Fact>
+                      <Fact label="Paid to">
+                        <AddressChip value={receipt.recipient} />
+                      </Fact>
+                      <Fact label="Recorded at">
+                        {new Date(receipt.settledAt * 1000).toUTCString()}
+                      </Fact>
+                    </>
+                  )}
+                </dl>
+              </details>
               {derivedStatus === 'Active' && (
-                <button
-                  type="button"
-                  onClick={() => void handleSettle()}
-                  disabled={settling || (Boolean(walletSession) && !isBuyerMatch)}
-                  className="rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {!walletSession
-                    ? 'Connect Buyer Wallet to Pay Now'
-                    : settling
-                      ? 'Settling on Testnet…'
-                      : 'Pay Now (Sign Settlement Spend)'}
-                </button>
+                <details className="card">
+                  <summary>Demonstrate recipient protection · T-14</summary>
+                  <form onSubmit={handleTamperedTest} className="space-y-4">
+                    <p className="warning">
+                      This calls the real Testnet settlement client with a different expected
+                      account. Rejection can occur during simulation before submission. Check the
+                      refreshed mandate and balances for the outcome.
+                    </p>
+                    <Field
+                      label="Different test recipient"
+                      pattern={account}
+                      value={tamperedAddress}
+                      change={(v) => {
+                        setTamperedAddress(v);
+                        setTamperedError(null);
+                      }}
+                      disabled={locked}
+                    />
+                    {tamperedAddress && !demoAllowed && (
+                      <p className="warning">
+                        Use a different valid account with an eligible buyer and active mandate.
+                      </p>
+                    )}
+                    <Button type="submit" className="outline-btn" disabled={!demoAllowed || locked}>
+                      Test recipient mismatch
+                    </Button>
+                  </form>
+                </details>
               )}
-
-              {(derivedStatus === 'Active' ||
-                derivedStatus === 'Stale' ||
-                derivedStatus === 'Blocked') && (
-                <button
-                  type="button"
-                  onClick={() => void handleCancel()}
-                  disabled={cancelling || (Boolean(walletSession) && !isBuyerMatch)}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-100 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {cancelling ? 'Cancelling…' : 'Cancel Mandate'}
-                </button>
-              )}
-
-              {canExpireOnChain && (
-                <button
-                  type="button"
-                  onClick={() => void handleExpire()}
-                  disabled={expiring}
-                  className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-50"
-                >
-                  {expiring ? 'Expiring…' : 'Expire Mandate'}
-                </button>
-              )}
-            </div>
-          </section>
-
-          {/* Settlement Receipt Summary */}
-          {receipt && (
-            <section className="rounded-xl border border-emerald-500/35 bg-emerald-950/20 p-5 text-xs space-y-2">
-              <h3 className="text-sm font-semibold text-emerald-200">On-Chain SettlementReceipt</h3>
-              <div className="break-all font-mono text-slate-200">
-                Settled Ledger: {receipt.settledLedger} · Settled At:{' '}
-                {new Date(receipt.settledAt * 1000).toISOString()}
-              </div>
-              <div className="break-all font-mono text-slate-300">
-                Recipient: {receipt.recipient} · Route v{receipt.routeVersion}
-              </div>
-            </section>
+              <ErrorAlert error={tamperedError} />
+            </>
           )}
-
-          {/* Adversarial Demo Control (PRD §14.3 / T-14) */}
-          {mandate.status === 'Active' && (
-            <details className="rounded-xl border border-rose-500/30 bg-rose-950/15 p-4 text-xs">
-              <summary className="cursor-pointer font-semibold text-rose-200">
-                Adversarial Demo Control (PRD §14.3 / T-14): Test On-Chain Tampered-Recipient
-                Rejection
-              </summary>
-              <p className="mt-2 text-slate-300">
-                Submits <code className="font-mono">settle_mandate</code> with a caller-supplied
-                alternate <code className="font-mono">expected_recipient</code> address. The
-                contract rejects with <code className="font-mono">RouteUnauthorized (#6)</code> and
-                zero tokens move.
-              </p>
-              <form onSubmit={(e) => void handleTamperedTest(e)} className="mt-3 flex flex-col gap-2 sm:flex-row">
-                <label htmlFor={tamperedAddressInputId} className="sr-only">
-                  Alternate attacker address (G...)
-                </label>
-                <input
-                  id={tamperedAddressInputId}
-                  type="text"
-                  required
-                  value={tamperedAddress}
-                  onChange={(e) => setTamperedAddress(e.target.value)}
-                  placeholder="Alternate attacker address (G...)"
-                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-rose-400 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={testingTampered || !tamperedAddress.trim()}
-                  className="shrink-0 rounded-lg border border-rose-400/50 bg-rose-600 px-3.5 py-2 font-semibold text-white hover:bg-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-400 disabled:opacity-50"
-                >
-                  {testingTampered ? 'Testing…' : 'Test Tampered Recipient'}
-                </button>
-              </form>
-              {tamperedError && (
-                <div className="mt-3">
-                  <ErrorAlert error={tamperedError} onDismiss={() => setTamperedError(null)} />
-                </div>
-              )}
-            </details>
-          )}
-        </div>
+        </>
       )}
     </div>
   );

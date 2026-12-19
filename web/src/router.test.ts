@@ -166,10 +166,10 @@ describe('RouteSeal SSR / Component Render Smoke Tests', () => {
         onConnectWallet: vi.fn(),
       }),
     );
-    expect(issuerHtml).toContain('Demo Issuer Console');
-    expect(issuerHtml).toContain('Propose Merchant');
-    expect(issuerHtml).toContain('Approve Route Update');
-    expect(issuerHtml).toContain('Revoke Merchant');
+    expect(issuerHtml).toContain('Demo issuer workspace');
+    expect(issuerHtml).toContain('Propose merchant');
+    expect(issuerHtml).toContain('Approve route');
+    expect(issuerHtml).toContain('Revoke supplier');
 
     const supplierHtml = renderToStaticMarkup(
       createElement(SupplierPage, {
@@ -179,8 +179,8 @@ describe('RouteSeal SSR / Component Render Smoke Tests', () => {
         onNavigate: vi.fn(),
       }),
     );
-    expect(supplierHtml).toContain('Supplier Console');
-    expect(supplierHtml).toContain('Payment Request Generator');
+    expect(supplierHtml).toContain('Supplier workspace');
+    expect(supplierHtml).toContain('Load merchant');
 
     const fragment = `#p=${encodePaymentRequestFragment({
       schema: PAYMENT_REQUEST_SCHEMA,
@@ -203,8 +203,8 @@ describe('RouteSeal SSR / Component Render Smoke Tests', () => {
         onNavigate: vi.fn(),
       }),
     );
-    expect(payHtml).toContain('Review Payment Request');
-    expect(payHtml).toContain('Approved — No funds reserved');
+    expect(payHtml).toContain('Review payment request');
+    expect(payHtml).toContain('Awaiting your approval');
 
     const mandateHtml = renderToStaticMarkup(
       createElement(MandatePage, {
@@ -215,7 +215,7 @@ describe('RouteSeal SSR / Component Render Smoke Tests', () => {
         onNavigate: vi.fn(),
       }),
     );
-    expect(mandateHtml).toContain('Mandate Settlement &amp; Lifecycle');
+    expect(mandateHtml).toContain('Mandate details');
   });
 });
 
