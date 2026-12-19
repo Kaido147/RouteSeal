@@ -42,6 +42,10 @@ invoice_digest = SHA-256(UTF8(RFC8785-JCS(payload)))
 
 - Object keys sorted by UTF-16 code units, no insignificant whitespace.
 - Strings escaped per RFC 8785 §3.2.2.2 (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `< 0x20` as `\u00xx`; `/` is **not** escaped).
+- **Schema Validation Boundary (`SEC-07`):**
+  - Omitted `schema` (`None` in Rust / `undefined` in TypeScript) defaults to `"routeseal.invoice-digest.v1"`.
+  - Explicit `"routeseal.invoice-digest.v1"` is accepted identically.
+  - Any other string (including `""`, unknown versions such as `"routeseal.invoice-digest.v2"`, or whitespace-padded strings) or any non-string JSON value (`null`, numbers, booleans, objects) is **rejected** (`CanonicalError::InvalidSchema` / serde deserialization error in Rust; `InvoiceValidationError('INVALID_SCHEMA')` in TypeScript).
 
 ## `invoice-digest-v1.json` Schema & Catalog
 
@@ -61,3 +65,4 @@ invoice_digest = SHA-256(UTF8(RFC8785-JCS(payload)))
   - `vec-11-boundary-collision-pair-a` / `vec-12-boundary-collision-pair-b`: Shifted field boundaries proving `u32_be` framing prevents concatenation collisions.
 - `invalidSupplierInvoiceIdVectors` (7 vectors): Empty, whitespace-only, NUL (`0x00`), DEL (`0x7F`), VT (`0x0B`), 129-byte ASCII, and 129-byte multibyte UTF-8.
 - `equivalencePairs` (3 pairs): Cross-vector assertions for `invoice_key` equality and separation.
+- `schemaValidationVectors` (6 vectors): Cross-language schema boundary assertions covering omitted defaulting to v1 (`schema-01-omitted-defaults-v1`), explicit v1 (`schema-02-explicit-v1-valid`), unknown v2 (`schema-03-unknown-v2-rejected`), empty string (`schema-04-empty-string-rejected`), whitespace-padded string (`schema-05-whitespace-padded-rejected`), and non-string JSON value (`schema-06-non-string-rejected`).

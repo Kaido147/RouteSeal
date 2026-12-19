@@ -376,5 +376,124 @@
       "expectSameInvoiceKey": false,
       "expectSameInvoiceDigest": false
     }
+  ],
+  "schemaValidationVectors": [
+    {
+      "id": "schema-01-omitted-defaults-v1",
+      "description": "Omitted schema defaults to routeseal.invoice-digest.v1 and produces the exact v1 canonical JCS and invoice_digest",
+      "payload": {
+        "amountAtomic": "1250000000",
+        "assetContractId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        "buyer": "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+        "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "expiresAt": 1797724800,
+        "merchantId": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "network": "Test SDF Network ; September 2015",
+        "recipient": "GB7TAYRUZGE6TVT7NHP5SMIZRNQA6PLM423EYISAOAP3MKYIQMVYP2JO",
+        "routeVersion": 1,
+        "supplierInvoiceId": "INV-2026-0042"
+      },
+      "expectValid": true,
+      "expectedSchema": "routeseal.invoice-digest.v1",
+      "expectedCanonicalJcsUtf8": "{\"amountAtomic\":\"1250000000\",\"assetContractId\":\"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA\",\"buyer\":\"GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7\",\"contractId\":\"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC\",\"expiresAt\":1797724800,\"merchantId\":\"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\",\"network\":\"Test SDF Network ; September 2015\",\"recipient\":\"GB7TAYRUZGE6TVT7NHP5SMIZRNQA6PLM423EYISAOAP3MKYIQMVYP2JO\",\"routeVersion\":1,\"schema\":\"routeseal.invoice-digest.v1\",\"supplierInvoiceId\":\"INV-2026-0042\"}",
+      "expectedInvoiceDigestHex": "91324e6d2c11d27abc0234d084f9422c75c814519bb642410d634c4497ca1f98"
+    },
+    {
+      "id": "schema-02-explicit-v1-valid",
+      "description": "Explicit routeseal.invoice-digest.v1 schema is accepted identically to omitted schema",
+      "payload": {
+        "amountAtomic": "1250000000",
+        "assetContractId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        "buyer": "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+        "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "expiresAt": 1797724800,
+        "merchantId": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "network": "Test SDF Network ; September 2015",
+        "recipient": "GB7TAYRUZGE6TVT7NHP5SMIZRNQA6PLM423EYISAOAP3MKYIQMVYP2JO",
+        "routeVersion": 1,
+        "schema": "routeseal.invoice-digest.v1",
+        "supplierInvoiceId": "INV-2026-0042"
+      },
+      "expectValid": true,
+      "expectedSchema": "routeseal.invoice-digest.v1",
+      "expectedCanonicalJcsUtf8": "{\"amountAtomic\":\"1250000000\",\"assetContractId\":\"CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA\",\"buyer\":\"GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7\",\"contractId\":\"CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC\",\"expiresAt\":1797724800,\"merchantId\":\"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\",\"network\":\"Test SDF Network ; September 2015\",\"recipient\":\"GB7TAYRUZGE6TVT7NHP5SMIZRNQA6PLM423EYISAOAP3MKYIQMVYP2JO\",\"routeVersion\":1,\"schema\":\"routeseal.invoice-digest.v1\",\"supplierInvoiceId\":\"INV-2026-0042\"}",
+      "expectedInvoiceDigestHex": "91324e6d2c11d27abc0234d084f9422c75c814519bb642410d634c4497ca1f98"
+    },
+    {
+      "id": "schema-03-unknown-v2-rejected",
+      "description": "Unknown future schema version routeseal.invoice-digest.v2 is rejected",
+      "payload": {
+        "amountAtomic": "1250000000",
+        "assetContractId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        "buyer": "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+        "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "expiresAt": 1797724800,
+        "merchantId": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "network": "Test SDF Network ; September 2015",
+        "recipient": "GB7TAYRUZGE6TVT7NHP5SMIZRNQA6PLM423EYISAOAP3MKYIQMVYP2JO",
+        "routeVersion": 1,
+        "schema": "routeseal.invoice-digest.v2",
+        "supplierInvoiceId": "INV-2026-0042"
+      },
+      "expectValid": false,
+      "expectedErrorCode": "INVALID_SCHEMA"
+    },
+    {
+      "id": "schema-04-empty-string-rejected",
+      "description": "Empty string schema is rejected rather than defaulted",
+      "payload": {
+        "amountAtomic": "1250000000",
+        "assetContractId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        "buyer": "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+        "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "expiresAt": 1797724800,
+        "merchantId": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "network": "Test SDF Network ; September 2015",
+        "recipient": "GB7TAYRUZGE6TVT7NHP5SMIZRNQA6PLM423EYISAOAP3MKYIQMVYP2JO",
+        "routeVersion": 1,
+        "schema": "",
+        "supplierInvoiceId": "INV-2026-0042"
+      },
+      "expectValid": false,
+      "expectedErrorCode": "INVALID_SCHEMA"
+    },
+    {
+      "id": "schema-05-whitespace-padded-rejected",
+      "description": "Whitespace-padded schema string is rejected without trimming",
+      "payload": {
+        "amountAtomic": "1250000000",
+        "assetContractId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        "buyer": "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+        "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "expiresAt": 1797724800,
+        "merchantId": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "network": "Test SDF Network ; September 2015",
+        "recipient": "GB7TAYRUZGE6TVT7NHP5SMIZRNQA6PLM423EYISAOAP3MKYIQMVYP2JO",
+        "routeVersion": 1,
+        "schema": " routeseal.invoice-digest.v1 ",
+        "supplierInvoiceId": "INV-2026-0042"
+      },
+      "expectValid": false,
+      "expectedErrorCode": "INVALID_SCHEMA"
+    },
+    {
+      "id": "schema-06-non-string-rejected",
+      "description": "Non-string JSON schema value (number) is rejected at the validation/deserialization boundary",
+      "payload": {
+        "amountAtomic": "1250000000",
+        "assetContractId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+        "buyer": "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+        "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+        "expiresAt": 1797724800,
+        "merchantId": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        "network": "Test SDF Network ; September 2015",
+        "recipient": "GB7TAYRUZGE6TVT7NHP5SMIZRNQA6PLM423EYISAOAP3MKYIQMVYP2JO",
+        "routeVersion": 1,
+        "schema": 123,
+        "supplierInvoiceId": "INV-2026-0042"
+      },
+      "expectValid": false,
+      "expectedErrorCode": "INVALID_SCHEMA"
+    }
   ]
 }

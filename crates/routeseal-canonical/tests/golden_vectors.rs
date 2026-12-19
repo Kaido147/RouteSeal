@@ -4,9 +4,9 @@ use std::path::Path;
 use routeseal_canonical::{
     canonicalize_f64, canonicalize_jcs, compute_invoice_digest, compute_invoice_digest_hex,
     compute_invoice_key, compute_invoice_key_hex, encode_invoice_digest_jcs,
-    encode_invoice_key_preimage, normalize_supplier_invoice_id, validate_schema, CanonicalError,
-    InvoiceDigestInput, InvoiceKeyInput, INVOICE_DIGEST_SCHEMA, INVOICE_KEY_DOMAIN,
-    MAX_SAFE_JSON_INTEGER, MAX_SUPPLIER_INVOICE_ID_BYTES,
+    encode_invoice_key_preimage, normalize_supplier_invoice_id, CanonicalError, InvoiceDigestInput,
+    InvoiceKeyInput, INVOICE_DIGEST_SCHEMA, INVOICE_KEY_DOMAIN, MAX_SAFE_JSON_INTEGER,
+    MAX_SUPPLIER_INVOICE_ID_BYTES,
 };
 use serde_json::{json, Value};
 
@@ -54,10 +54,11 @@ fn extract_digest_input(entry: &Value, id: &str) -> InvoiceDigestInput {
         .or_else(|| entry.get("payload"))
         .unwrap_or_else(|| panic!("validVectors[{id}]: missing input/rawInput/payload object"));
 
-    if let Some(schema) = container.get("schema").and_then(Value::as_str) {
-        validate_schema(schema)
-            .unwrap_or_else(|err| panic!("validVectors[{id}]: invalid schema '{schema}': {err}"));
-    }
+    let schema = match container.get("schema") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(other) => panic!("validVectors[{id}]: schema must be a string, got {other}"),
+        None => None,
+    };
 
     // Prefer explicit raw supplierInvoiceId if provided alongside payload.
     let supplier_invoice_id = raw_input
@@ -81,6 +82,7 @@ fn extract_digest_input(entry: &Value, id: &str) -> InvoiceDigestInput {
     });
 
     InvoiceDigestInput {
+        schema,
         network: require_str(container, &["network"], &format!("validVectors[{id}]")).to_owned(),
         contract_id: require_str(
             container,
@@ -448,6 +450,137 @@ fn verify_golden_vector_document(doc: &Value) {
 
         panic!("equivalencePairs[{pair_id}]: unrecognized pair structure: {pair}");
     }
+
+    // 4. Validate every `schemaValidationVectors` entry
+    let schema_vectors = doc
+        .get("schemaValidationVectors")
+        .and_then(Value::as_array)
+        .expect("root.schemaValidationVectors must be an array");
+    assert!(
+        !schema_vectors.is_empty(),
+        "root.schemaValidationVectors must not be empty"
+    );
+
+    for (idx, entry) in schema_vectors.iter().enumerate() {
+        let id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("index-{idx}"));
+        let payload = entry
+            .get("payload")
+            .unwrap_or_else(|| panic!("schemaValidationVectors[{id}]: missing payload"));
+        let expect_valid = entry
+            .get("expectValid")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| panic!("schemaValidationVectors[{id}]: missing expectValid"));
+
+        if expect_valid {
+            let expected_schema = require_str(
+                entry,
+                &["expectedSchema"],
+                &format!("schemaValidationVectors[{id}]"),
+            );
+            let input: InvoiceDigestInput =
+                serde_json::from_value(payload.clone()).unwrap_or_else(|e| {
+                    panic!("schemaValidationVectors[{id}]: expected valid deserialization: {e}")
+                });
+
+            match payload.get("schema") {
+                None => assert_eq!(
+                    input.schema, None,
+                    "schemaValidationVectors[{id}]: omitted schema should deserialize to None"
+                ),
+                Some(Value::String(raw)) => assert_eq!(
+                    input.schema.as_deref(),
+                    Some(raw.as_str()),
+                    "schemaValidationVectors[{id}]: explicit schema mismatch"
+                ),
+                Some(other) => panic!(
+                    "schemaValidationVectors[{id}]: valid fixture must not have non-string schema {other}"
+                ),
+            }
+
+            let actual_jcs = encode_invoice_digest_jcs(&input).unwrap_or_else(|e| {
+                panic!("schemaValidationVectors[{id}]: JCS encoding failed: {e}")
+            });
+            let parsed_jcs: Value = serde_json::from_str(&actual_jcs).unwrap();
+            assert_eq!(
+                parsed_jcs.get("schema").and_then(Value::as_str),
+                Some(expected_schema),
+                "schemaValidationVectors[{id}]: emitted schema mismatch"
+            );
+
+            if let Some(expected_jcs) = entry
+                .get("expectedCanonicalJcsUtf8")
+                .and_then(Value::as_str)
+            {
+                assert_eq!(
+                    actual_jcs, expected_jcs,
+                    "schemaValidationVectors[{id}]: canonical JCS mismatch"
+                );
+            }
+            if let Some(expected_digest_hex) = entry
+                .get("expectedInvoiceDigestHex")
+                .and_then(Value::as_str)
+            {
+                let actual_digest_hex = compute_invoice_digest_hex(&input).unwrap_or_else(|e| {
+                    panic!("schemaValidationVectors[{id}]: digest computation failed: {e}")
+                });
+                assert_eq!(
+                    actual_digest_hex, expected_digest_hex,
+                    "schemaValidationVectors[{id}]: invoice_digest hex mismatch"
+                );
+            }
+        } else {
+            let expected_error = require_str(
+                entry,
+                &["expectedErrorCode", "expectedError"],
+                &format!("schemaValidationVectors[{id}]"),
+            );
+            assert_eq!(
+                expected_error, "INVALID_SCHEMA",
+                "schemaValidationVectors[{id}]: unexpected expectedErrorCode '{expected_error}'"
+            );
+
+            match payload.get("schema") {
+                Some(Value::String(_)) => {
+                    let input: InvoiceDigestInput = serde_json::from_value(payload.clone())
+                        .unwrap_or_else(|e| {
+                            panic!(
+                                "schemaValidationVectors[{id}]: string schema should deserialize before boundary validation: {e}"
+                            )
+                        });
+                    assert_eq!(
+                        encode_invoice_digest_jcs(&input),
+                        Err(CanonicalError::InvalidSchema),
+                        "schemaValidationVectors[{id}]: encode_invoice_digest_jcs must reject invalid schema"
+                    );
+                    assert_eq!(
+                        compute_invoice_digest(&input),
+                        Err(CanonicalError::InvalidSchema),
+                        "schemaValidationVectors[{id}]: compute_invoice_digest must reject invalid schema"
+                    );
+                    assert_eq!(
+                        compute_invoice_digest_hex(&input),
+                        Err(CanonicalError::InvalidSchema),
+                        "schemaValidationVectors[{id}]: compute_invoice_digest_hex must reject invalid schema"
+                    );
+                }
+                Some(_) => {
+                    let res: Result<InvoiceDigestInput, _> =
+                        serde_json::from_value(payload.clone());
+                    assert!(
+                        res.is_err(),
+                        "schemaValidationVectors[{id}]: non-string schema must be rejected during deserialization"
+                    );
+                }
+                None => panic!(
+                    "schemaValidationVectors[{id}]: invalid schema fixture must specify a schema value"
+                ),
+            }
+        }
+    }
 }
 
 #[test]
@@ -490,6 +623,7 @@ fn golden_vectors_from_repo_file() {
 #[test]
 fn golden_vector_harness_self_test() {
     let v1 = InvoiceDigestInput {
+        schema: None,
         network: "Test SDF Network ; September 2015".to_owned(),
         contract_id: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC".to_owned(),
         asset_contract_id: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA".to_owned(),
@@ -571,6 +705,63 @@ fn golden_vector_harness_self_test() {
                 "expectSameNormalizedSupplierInvoiceId": true,
                 "expectSameInvoiceKey": true,
                 "expectSameInvoiceDigest": false
+            }
+        ],
+        "schemaValidationVectors": [
+            {
+                "id": "schema-omitted",
+                "payload": {
+                    "network": v1.network,
+                    "contractId": v1.contract_id,
+                    "assetContractId": v1.asset_contract_id,
+                    "buyer": v1.buyer,
+                    "recipient": v1.recipient,
+                    "merchantId": v1.merchant_id,
+                    "supplierInvoiceId": v1.supplier_invoice_id,
+                    "amountAtomic": v1.amount_atomic,
+                    "routeVersion": v1.route_version,
+                    "expiresAt": v1.expires_at
+                },
+                "expectValid": true,
+                "expectedSchema": INVOICE_DIGEST_SCHEMA,
+                "expectedCanonicalJcsUtf8": encode_invoice_digest_jcs(&v1).unwrap(),
+                "expectedInvoiceDigestHex": compute_invoice_digest_hex(&v1).unwrap()
+            },
+            {
+                "id": "schema-unknown",
+                "payload": {
+                    "schema": "routeseal.invoice-digest.v2",
+                    "network": v1.network,
+                    "contractId": v1.contract_id,
+                    "assetContractId": v1.asset_contract_id,
+                    "buyer": v1.buyer,
+                    "recipient": v1.recipient,
+                    "merchantId": v1.merchant_id,
+                    "supplierInvoiceId": v1.supplier_invoice_id,
+                    "amountAtomic": v1.amount_atomic,
+                    "routeVersion": v1.route_version,
+                    "expiresAt": v1.expires_at
+                },
+                "expectValid": false,
+                "expectedErrorCode": "INVALID_SCHEMA"
+            },
+            {
+                "id": "schema-non-string",
+                "payload": {
+                    "schema": 123,
+                    "network": v1.network,
+                    "contractId": v1.contract_id,
+                    "assetContractId": v1.asset_contract_id,
+                    "buyer": v1.buyer,
+                    "recipient": v1.recipient,
+                    "merchantId": v1.merchant_id,
+                    "supplierInvoiceId": v1.supplier_invoice_id,
+                    "amountAtomic": v1.amount_atomic,
+                    "routeVersion": v1.route_version,
+                    "expiresAt": v1.expires_at
+                },
+                "expectValid": false,
+                "expectedErrorCode": "INVALID_SCHEMA"
             }
         ]
     });
@@ -680,6 +871,7 @@ fn phase3_adversarial_end_to_end_suite() {
 
     // 14-15. Digest vs key identifier separation & safe-integer boundary
     let d1 = InvoiceDigestInput {
+        schema: None,
         network: base_key.network.clone(),
         contract_id: base_key.contract_id.clone(),
         asset_contract_id: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA".to_owned(),

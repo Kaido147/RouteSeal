@@ -4,10 +4,14 @@ import { describe, expect, it } from 'vitest';
 import {
   INVOICE_DIGEST_SCHEMA,
   InvoiceValidationError,
+  assertValidSchema,
+  buildCanonicalInvoiceDigestPayload,
   canonicalizeJcs,
   computeInvoiceCommitments,
+  computeInvoiceDigest,
   normalizeSupplierInvoiceId,
   type CanonicalInvoiceDigestPayload,
+  type InvoiceDigestPayloadInput,
 } from './index.ts';
 
 interface ValidVector {
@@ -40,6 +44,17 @@ interface EquivalencePair {
   expectSameInvoiceDigest: boolean;
 }
 
+interface SchemaValidationVector {
+  id: string;
+  description: string;
+  payload: Record<string, unknown>;
+  expectValid: boolean;
+  expectedSchema?: string;
+  expectedCanonicalJcsUtf8?: string;
+  expectedInvoiceDigestHex?: string;
+  expectedErrorCode?: string;
+}
+
 interface GoldenVectorFile {
   specVersion: string;
   algorithms: {
@@ -50,6 +65,7 @@ interface GoldenVectorFile {
   validVectors: ValidVector[];
   invalidSupplierInvoiceIdVectors: InvalidSupplierInvoiceIdVector[];
   equivalencePairs: EquivalencePair[];
+  schemaValidationVectors: SchemaValidationVector[];
 }
 
 const vectorFilePath = resolve(__dirname, '../../../../test-vectors/invoice-digest-v1.json');
@@ -66,6 +82,7 @@ describe('RouteSeal invoice canonicalization & golden vectors', () => {
     expect(goldenVectors.validVectors.length).toBeGreaterThanOrEqual(10);
     expect(goldenVectors.invalidSupplierInvoiceIdVectors.length).toBeGreaterThanOrEqual(6);
     expect(goldenVectors.equivalencePairs.length).toBeGreaterThanOrEqual(2);
+    expect(goldenVectors.schemaValidationVectors.length).toBe(6);
   });
 
   it.each(goldenVectors.validVectors)(
@@ -129,6 +146,73 @@ describe('RouteSeal invoice canonicalization & golden vectors', () => {
       );
     },
   );
+
+  it.each(goldenVectors.schemaValidationVectors)(
+    'verifies schema validation vector $id',
+    async (vec) => {
+      const payloadInput = vec.payload as unknown as InvoiceDigestPayloadInput;
+
+      if (vec.expectValid) {
+        const canonicalPayload = buildCanonicalInvoiceDigestPayload(payloadInput);
+        expect(canonicalPayload.schema).toBe(vec.expectedSchema ?? INVOICE_DIGEST_SCHEMA);
+
+        const digestResult = await computeInvoiceDigest(payloadInput);
+        expect(digestResult.payload.schema).toBe(vec.expectedSchema ?? INVOICE_DIGEST_SCHEMA);
+        if (vec.expectedCanonicalJcsUtf8 !== undefined) {
+          expect(digestResult.canonicalJcsUtf8).toBe(vec.expectedCanonicalJcsUtf8);
+        }
+        if (vec.expectedInvoiceDigestHex !== undefined) {
+          expect(digestResult.invoiceDigestHex).toBe(vec.expectedInvoiceDigestHex);
+        }
+      } else {
+        const expectedCode = vec.expectedErrorCode ?? 'INVALID_SCHEMA';
+
+        let syncErr: unknown;
+        try {
+          buildCanonicalInvoiceDigestPayload(payloadInput);
+        } catch (err) {
+          syncErr = err;
+        }
+        expect(syncErr).toBeInstanceOf(InvoiceValidationError);
+        expect((syncErr as InvoiceValidationError).code).toBe(expectedCode);
+
+        await expect(computeInvoiceDigest(payloadInput)).rejects.toMatchObject({
+          name: 'InvoiceValidationError',
+          code: expectedCode,
+        });
+
+        expect(() => assertValidSchema(vec.payload.schema)).toThrowError(InvoiceValidationError);
+      }
+    },
+  );
+
+  it('assertValidSchema accepts undefined and v1, and rejects invalid strings and non-string values', () => {
+    expect(assertValidSchema()).toBe(INVOICE_DIGEST_SCHEMA);
+    expect(assertValidSchema(undefined)).toBe(INVOICE_DIGEST_SCHEMA);
+    expect(assertValidSchema(INVOICE_DIGEST_SCHEMA)).toBe(INVOICE_DIGEST_SCHEMA);
+
+    const invalidSchemas: unknown[] = [
+      '',
+      'routeseal.invoice-digest.v2',
+      ' routeseal.invoice-digest.v1 ',
+      null,
+      123,
+      true,
+      false,
+      {},
+      [],
+    ];
+    for (const bad of invalidSchemas) {
+      let caught: unknown;
+      try {
+        assertValidSchema(bad);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(InvoiceValidationError);
+      expect((caught as InvoiceValidationError).code).toBe('INVALID_SCHEMA');
+    }
+  });
 
   it('preserves non-ASCII characters during ASCII-only uppercasing', () => {
     expect(normalizeSupplierInvoiceId('élan-β')).toBe('éLAN-β');
