@@ -1,0 +1,218 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { App } from './App.tsx';
+import { ErrorAlert } from './components/ErrorAlert.tsx';
+import { Layout } from './components/Layout.tsx';
+import { StatusBadge, type BadgeStatus } from './components/StatusBadge.tsx';
+import { parseRoute } from './lib/router.ts';
+import { encodePaymentRequestFragment, PAYMENT_REQUEST_SCHEMA } from './lib/request/index.ts';
+import { WALLET_CONNECT_LABEL } from './lib/wallet/index.ts';
+import { IssuerPage } from './pages/IssuerPage.tsx';
+import { MandatePage } from './pages/MandatePage.tsx';
+import { PayRequestPage } from './pages/PayRequestPage.tsx';
+import { SupplierPage } from './pages/SupplierPage.tsx';
+import { VerifyPage } from './pages/VerifyPage.tsx';
+import { DEMO_VERIFIED_MANDATE_ID } from './lib/verifier/index.ts';
+
+const TEST_G_BUYER = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7';
+const TEST_G_RECIPIENT = 'GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI';
+const TEST_CONTRACT = 'CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ';
+const TEST_MERCHANT_ID = 'a'.repeat(64);
+
+describe('RouteSeal router.parseRoute', () => {
+  it('parses root, issuer, and supplier routes', () => {
+    expect(parseRoute('/')).toEqual({ name: 'home' });
+    expect(parseRoute('/issuer')).toEqual({ name: 'issuer' });
+    expect(parseRoute('/issuer/')).toEqual({ name: 'issuer' });
+    expect(parseRoute('/supplier')).toEqual({ name: 'supplier' });
+  });
+
+  it('preserves #p=... fragment on /pay/:requestId', () => {
+    const route = parseRoute('/pay/req-42#p=eyJzY2hlbWEiOiJ0ZXN0In0');
+    expect(route).toEqual({
+      name: 'pay',
+      requestId: 'req-42',
+      fragment: '#p=eyJzY2hlbWEiOiJ0ZXN0In0',
+    });
+  });
+
+  it('parses /mandates and /mandates/:id', () => {
+    expect(parseRoute('/mandates')).toEqual({ name: 'mandates', mandateId: '' });
+    expect(parseRoute(`/mandates/${DEMO_VERIFIED_MANDATE_ID}`)).toEqual({
+      name: 'mandates',
+      mandateId: DEMO_VERIFIED_MANDATE_ID,
+    });
+  });
+
+  it('parses /verify and /verify/:id?tx=...&invoiceId=...', () => {
+    expect(parseRoute('/verify')).toEqual({
+      name: 'verify',
+      mandateId: '',
+      txHash: null,
+      invoiceId: null,
+    });
+
+    const tx = '9549d798939b8318d9f17eb3f703f6d2b2c24bf7bff5171e0a50ad6132710ad6';
+    const route = parseRoute(
+      `/verify/${DEMO_VERIFIED_MANDATE_ID}?tx=${tx}&invoiceId=INV-2026-001`,
+    );
+    expect(route).toEqual({
+      name: 'verify',
+      mandateId: DEMO_VERIFIED_MANDATE_ID,
+      txHash: tx,
+      invoiceId: 'INV-2026-001',
+    });
+  });
+
+  it('returns not-found for unknown paths', () => {
+    expect(parseRoute('/unknown/path')).toEqual({
+      name: 'not-found',
+      pathname: '/unknown/path',
+    });
+  });
+});
+
+describe('RouteSeal SSR / Component Render Smoke Tests', () => {
+  it('renders Layout with mandatory Testnet, Demo Issuer, No Escrow, and RSDEMO disclosures', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        Layout,
+        {
+          currentRoute: { name: 'home' },
+          onNavigate: vi.fn(),
+          walletSession: null,
+          onConnectWallet: vi.fn(),
+          onDisconnectWallet: vi.fn(),
+          roleWarning: {
+            expectedRole: 'Demo Issuer',
+            expectedAddress: TEST_G_BUYER,
+            connectedAddress: TEST_G_RECIPIENT,
+          },
+          children: createElement('div', null, 'Child Content'),
+        },
+      ),
+    );
+
+    expect(html).toContain('Stellar Testnet');
+    expect(html).toContain('Demo issuer attested');
+    expect(html).toContain('No funds reserved / Non-custodial');
+    expect(html).toContain('RSDEMO (Demo Token — Not USDC)');
+    expect(html).toContain(WALLET_CONNECT_LABEL);
+    expect(html).toContain('Role Signer Mismatch');
+    expect(html).toContain('Child Content');
+  });
+
+  it('renders ErrorAlert and all StatusBadge variants', () => {
+    const errHtml = renderToStaticMarkup(
+      createElement(ErrorAlert, {
+        error: {
+          layer: 'contract-error',
+          prdCode: 'ERR_ROUTE_UNAUTHORIZED',
+          contractErrorCode: 6,
+          title: 'Unauthorized Receiving Route',
+          message: 'Receiving address is not authorized for this supplier.',
+          recommendedAction: 'Compare against on-chain active recipient.',
+          technicalDetails: 'Error(Contract, #6)',
+        },
+      }),
+    );
+    expect(errHtml).toContain('ERR_ROUTE_UNAUTHORIZED (#6)');
+    expect(errHtml).toContain('Unauthorized Receiving Route');
+    expect(errHtml).toContain('Error(Contract, #6)');
+
+    const statuses: BadgeStatus[] = [
+      'Active',
+      'Stale',
+      'Blocked',
+      'Expired',
+      'Settled',
+      'Cancelled',
+      'Revoked',
+    ];
+    for (const status of statuses) {
+      const badgeHtml = renderToStaticMarkup(createElement(StatusBadge, { status }));
+      expect(badgeHtml).toContain(status);
+    }
+  });
+
+  it('renders App across all primary routes', () => {
+    const homeHtml = renderToStaticMarkup(createElement(App, { initialPath: '/' }));
+    expect(homeHtml).toContain('3-Layer Trust Model');
+    expect(homeHtml).toContain('CDSFQT7BTU75GMJ7RUDGCY4V76ITV42SFBDCX22HCFJ76Z74DA4I644T');
+    expect(homeHtml).toContain(DEMO_VERIFIED_MANDATE_ID);
+
+    const verifyHtml = renderToStaticMarkup(
+      createElement(App, { initialPath: `/verify/${DEMO_VERIFIED_MANDATE_ID}` }),
+    );
+    expect(verifyHtml).toContain('RouteSeal Proof Verifier');
+  });
+
+  it('renders VerifyPage, IssuerPage, SupplierPage, PayRequestPage, and MandatePage', () => {
+    const verifyHtml = renderToStaticMarkup(
+      createElement(VerifyPage, {
+        initialMandateId: DEMO_VERIFIED_MANDATE_ID,
+        onNavigate: vi.fn(),
+      }),
+    );
+    expect(verifyHtml).toContain('RouteSeal Proof Verifier');
+
+    const issuerHtml = renderToStaticMarkup(
+      createElement(IssuerPage, {
+        walletSession: null,
+        walletAdapter: null,
+        onConnectWallet: vi.fn(),
+      }),
+    );
+    expect(issuerHtml).toContain('Demo Issuer Console');
+    expect(issuerHtml).toContain('Propose Merchant');
+    expect(issuerHtml).toContain('Approve Route Update');
+    expect(issuerHtml).toContain('Revoke Merchant');
+
+    const supplierHtml = renderToStaticMarkup(
+      createElement(SupplierPage, {
+        walletSession: null,
+        walletAdapter: null,
+        onConnectWallet: vi.fn(),
+        onNavigate: vi.fn(),
+      }),
+    );
+    expect(supplierHtml).toContain('Supplier Console');
+    expect(supplierHtml).toContain('Payment Request Generator');
+
+    const fragment = `#p=${encodePaymentRequestFragment({
+      schema: PAYMENT_REQUEST_SCHEMA,
+      merchantId: TEST_MERCHANT_ID,
+      supplierInvoiceId: 'INV-2026-001',
+      buyer: TEST_G_BUYER,
+      claimedRecipient: TEST_G_RECIPIENT,
+      claimedRouteVersion: 1,
+      assetContractId: TEST_CONTRACT,
+      amountAtomic: '250000000',
+      expiresAt: 1893456000,
+    })}`;
+    const payHtml = renderToStaticMarkup(
+      createElement(PayRequestPage, {
+        requestId: 'req-demo',
+        initialFragment: fragment,
+        walletSession: null,
+        walletAdapter: null,
+        onConnectWallet: vi.fn(),
+        onNavigate: vi.fn(),
+      }),
+    );
+    expect(payHtml).toContain('Review Payment Request');
+    expect(payHtml).toContain('Approved — No funds reserved');
+
+    const mandateHtml = renderToStaticMarkup(
+      createElement(MandatePage, {
+        mandateId: DEMO_VERIFIED_MANDATE_ID,
+        walletSession: null,
+        walletAdapter: null,
+        onConnectWallet: vi.fn(),
+        onNavigate: vi.fn(),
+      }),
+    );
+    expect(mandateHtml).toContain('Mandate Settlement &amp; Lifecycle');
+  });
+});

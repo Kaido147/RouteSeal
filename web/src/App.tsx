@@ -1,50 +1,174 @@
-import { STELLAR_TESTNET_PASSPHRASE, WALLET_CONNECT_LABEL } from './lib/wallet';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Layout } from './components/Layout.tsx';
+import { mapRouteSealError } from './lib/errors/index.ts';
+import {
+  getCurrentLocationUrl,
+  navigateToPath,
+  parseRoute,
+  type AppRoute,
+} from './lib/router.ts';
+import type { RouteSealUiError } from './lib/types.ts';
+import {
+  createWalletAdapter,
+  type WalletAdapter,
+  type WalletSession,
+} from './lib/wallet/index.ts';
+import { HomePage } from './pages/HomePage.tsx';
+import { IssuerPage } from './pages/IssuerPage.tsx';
+import { MandatePage } from './pages/MandatePage.tsx';
+import { PayRequestPage } from './pages/PayRequestPage.tsx';
+import { SupplierPage } from './pages/SupplierPage.tsx';
+import { VerifyPage } from './pages/VerifyPage.tsx';
 
-export function App() {
-  return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <div
-        role="banner"
-        className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-200"
-      >
-        Stellar Testnet Demo — Demo Issuer Mode — Non-Custodial / No Escrow (Direct Atomic
-        Buyer-to-Recipient Settlement)
-      </div>
+export interface AppProps {
+  /** Optional initial URL/path override used by SSR and route smoke tests. */
+  initialPath?: string;
+}
 
-      <header className="border-b border-slate-800 bg-slate-900/60">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-white">RouteSeal</h1>
-            <p className="text-xs text-slate-400">
-              Verified Settlement Routing &amp; Mandate Proof on Stellar
+export function App({ initialPath }: AppProps) {
+  const [route, setRoute] = useState<AppRoute>(() =>
+    parseRoute(initialPath ?? getCurrentLocationUrl()),
+  );
+  const [walletSession, setWalletSession] = useState<WalletSession | null>(null);
+  const [isConnectingWallet, setIsConnectingWallet] = useState<boolean>(false);
+  const [walletError, setWalletError] = useState<RouteSealUiError | null>(null);
+
+  const walletAdapter: WalletAdapter | null = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    return createWalletAdapter();
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handlePopState = () => {
+      setRoute(parseRoute(getCurrentLocationUrl()));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  const handleNavigate = useCallback((path: string) => {
+    const nextRoute = navigateToPath(path);
+    setRoute(nextRoute);
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  const handleConnectWallet = useCallback(async () => {
+    if (!walletAdapter) return;
+    setWalletError(null);
+    setIsConnectingWallet(true);
+    try {
+      const session = await walletAdapter.connect();
+      setWalletSession(session);
+    } catch (err) {
+      setWalletError(mapRouteSealError(err));
+    } finally {
+      setIsConnectingWallet(false);
+    }
+  }, [walletAdapter]);
+
+  const handleDisconnectWallet = useCallback(async () => {
+    if (!walletAdapter) return;
+    setWalletError(null);
+    try {
+      await walletAdapter.disconnect();
+    } catch {
+      // Ignore disconnect cleanup errors
+    } finally {
+      setWalletSession(null);
+    }
+  }, [walletAdapter]);
+
+  const renderPage = () => {
+    switch (route.name) {
+      case 'home':
+        return <HomePage onNavigate={handleNavigate} />;
+      case 'issuer':
+        return (
+          <IssuerPage
+            walletSession={walletSession}
+            walletAdapter={walletAdapter}
+            onConnectWallet={() => void handleConnectWallet()}
+          />
+        );
+      case 'supplier':
+        return (
+          <SupplierPage
+            walletSession={walletSession}
+            walletAdapter={walletAdapter}
+            onConnectWallet={() => void handleConnectWallet()}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'pay':
+        return (
+          <PayRequestPage
+            requestId={route.requestId}
+            initialFragment={route.fragment}
+            walletSession={walletSession}
+            walletAdapter={walletAdapter}
+            onConnectWallet={() => void handleConnectWallet()}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'mandates':
+        return (
+          <MandatePage
+            mandateId={route.mandateId}
+            walletSession={walletSession}
+            walletAdapter={walletAdapter}
+            onConnectWallet={() => void handleConnectWallet()}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'verify':
+        return (
+          <VerifyPage
+            initialMandateId={route.mandateId}
+            initialTxHash={route.txHash}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'not-found':
+        return (
+          <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-center space-y-3">
+            <h1 className="text-xl font-semibold text-white">Page Not Found</h1>
+            <p className="text-sm text-slate-300">
+              No RouteSeal route matches <code className="font-mono">{route.pathname}</code>.
             </p>
-          </div>
-          <button
-            type="button"
-            disabled
-            title="Wallet connection will be wired in subsequent feature work"
-            className="cursor-not-allowed rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-300 opacity-75"
-          >
-            {WALLET_CONNECT_LABEL}
-          </button>
-        </div>
-      </header>
+            <button
+              type="button"
+              onClick={() => handleNavigate('/')}
+              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+            >
+              Return to Overview
+            </button>
+          </section>
+        );
+    }
+  };
 
-      <main className="mx-auto max-w-5xl px-6 py-12">
-        <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-6">
-          <h2 className="text-base font-semibold text-white">Web Foundation Ready</h2>
-          <p className="mt-2 text-sm text-slate-300">
-            Minimal React + TypeScript + Tailwind CSS + Stellar SDK foundation shell.
-          </p>
-          <p className="mt-3 text-xs text-slate-400">
-            Network Passphrase:{' '}
-            <code className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
-              {STELLAR_TESTNET_PASSPHRASE}
-            </code>
-          </p>
-        </section>
-      </main>
-    </div>
+  return (
+    <Layout
+      currentRoute={route}
+      onNavigate={handleNavigate}
+      walletSession={walletSession}
+      isConnectingWallet={isConnectingWallet}
+      walletError={walletError}
+      onConnectWallet={() => void handleConnectWallet()}
+      onDisconnectWallet={() => void handleDisconnectWallet()}
+      onDismissWalletError={() => setWalletError(null)}
+    >
+      {renderPage()}
+    </Layout>
   );
 }
 
