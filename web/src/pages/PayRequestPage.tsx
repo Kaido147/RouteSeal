@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { Button } from '../components/Button';
+import { AddressChip } from '../components/AddressChip';
+import { Card, Fact } from '../components/Card';
+import { SectionHeader } from '../components/SectionHeader';
+import { WalletPanel } from '../components/WalletPanel';
+import { routeMatches } from '../components/guards';
+import { useNow } from '../components/useNow';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { DEFAULT_ASSET_DECIMALS, formatAtomicToDecimal } from '../lib/amount/index.ts';
-import { explorerAccountUrl, getAppConfig } from '../lib/config.ts';
+import { getAppConfig } from '../lib/config.ts';
 import { createRouteSealClient } from '../lib/contract/index.ts';
 import { mapRouteSealError } from '../lib/errors/index.ts';
 import { computeInvoiceCommitments } from '../lib/invoice/index.ts';
-import {
-  decodePaymentRequestFragment,
-  parsePaymentRequestJson,
-} from '../lib/request/index.ts';
+import { decodePaymentRequestFragment, parsePaymentRequestJson } from '../lib/request/index.ts';
 import type {
   ContractConfig,
   Merchant,
@@ -31,9 +35,7 @@ function decodeInitialState(initialFragment: string): {
   payload: PaymentRequestPayload | null;
   decodeError: RouteSealUiError | null;
 } {
-  const rawHash =
-    initialFragment ||
-    (typeof window !== 'undefined' ? window.location.hash : '');
+  const rawHash = initialFragment || (typeof window !== 'undefined' ? window.location.hash : '');
   if (!rawHash || rawHash.trim().length === 0) {
     return { payload: null, decodeError: null };
   }
@@ -58,10 +60,7 @@ export function PayRequestPage({
     [appConfig, walletAdapter],
   );
 
-  const initialDecoded = useMemo(
-    () => decodeInitialState(initialFragment),
-    [initialFragment],
-  );
+  const initialDecoded = useMemo(() => decodeInitialState(initialFragment), [initialFragment]);
 
   const [payload, setPayload] = useState<PaymentRequestPayload | null>(initialDecoded.payload);
   const [fallbackInput, setFallbackInput] = useState<string>('');
@@ -83,8 +82,9 @@ export function PayRequestPage({
   const [createError, setCreateError] = useState<RouteSealUiError | null>(null);
   const fallbackInputId = useId();
 
-  const verifyPayloadOnChain = useCallback(
-    async (decoded: PaymentRequestPayload) => {
+  useEffect(() => {
+    let current = true;
+    const verifyPayloadOnChain = async (decoded: PaymentRequestPayload) => {
       setLoadingChain(true);
       setChainError(null);
       setCreateError(null);
@@ -97,6 +97,7 @@ export function PayRequestPage({
           client.getConfig(),
           client.getAssetDecimals({ verifyAgainstConfig: true }),
         ]);
+        if (!current) return;
         setMerchant(m);
         setContractConfig(cfg);
         setAssetDecimals(decimals);
@@ -115,47 +116,22 @@ export function PayRequestPage({
           routeVersion: targetRouteVersion,
           expiresAt: decoded.expiresAt,
         });
+        if (!current) return;
         setCommitments({
           invoiceKeyHex: computed.invoiceKeyHex,
           invoiceDigestHex: computed.invoiceDigestHex,
         });
       } catch (err) {
-        setChainError(mapRouteSealError(err));
+        if (current) setChainError(mapRouteSealError(err));
       } finally {
-        setLoadingChain(false);
+        if (current) setLoadingChain(false);
       }
-    },
-    [appConfig, client],
-  );
-
-  // Decode #p=... fragment when route/fragment changes
-  useEffect(() => {
-    const rawHash =
-      initialFragment ||
-      (typeof window !== 'undefined' ? window.location.hash : '');
-
-    if (!rawHash || rawHash.trim().length === 0) {
-      setPayload(null);
-      setDecodeError(null);
-      setMerchant(null);
-      setContractConfig(null);
-      setCommitments(null);
-      setChainError(null);
-      setCreateError(null);
-      return;
-    }
-
-    try {
-      const decoded = decodePaymentRequestFragment(rawHash);
-      setPayload(decoded);
-      setDecodeError(null);
-      void verifyPayloadOnChain(decoded);
-    } catch (err) {
-      setPayload(null);
-      setDecodeError(mapRouteSealError(err));
-    }
-  }, [initialFragment, verifyPayloadOnChain]);
-
+    };
+    if (payload) void verifyPayloadOnChain(payload);
+    return () => {
+      current = false;
+    };
+  }, [payload, appConfig, client]);
   const handleFallbackDecode = (e: FormEvent) => {
     e.preventDefault();
     const raw = fallbackInput.trim();
@@ -166,43 +142,49 @@ export function PayRequestPage({
         : decodePaymentRequestFragment(raw);
       setPayload(decoded);
       setDecodeError(null);
-      void verifyPayloadOnChain(decoded);
+      setMerchant(null);
+      setCommitments(null);
+      setContractConfig(null);
     } catch (err) {
+      setPayload(null);
       setDecodeError(mapRouteSealError(err));
     }
   };
 
   const recipientTampered =
-    Boolean(payload && merchant) &&
-    payload?.claimedRecipient !== merchant?.activeRecipient;
+    Boolean(payload && merchant) && payload?.claimedRecipient !== merchant?.activeRecipient;
 
   const routeVersionMismatch =
-    Boolean(payload && merchant) &&
-    payload?.claimedRouteVersion !== merchant?.routeVersion;
+    Boolean(payload && merchant) && payload?.claimedRouteVersion !== merchant?.routeVersion;
 
   const isMerchantRevoked = merchant?.status === 'Revoked';
 
   const isAssetMismatch =
-    Boolean(payload && contractConfig) &&
-    payload?.assetContractId !== contractConfig?.allowedAsset;
+    Boolean(payload && contractConfig) && payload?.assetContractId !== contractConfig?.allowedAsset;
 
   const isBuyerMismatch =
     Boolean(walletSession && payload) && walletSession?.address !== payload?.buyer;
 
-  const isExpired =
-    Boolean(payload) && (payload?.expiresAt ?? 0) <= Math.floor(Date.now() / 1000);
+  const now = useNow();
+  const isExpired = Boolean(payload) && (payload?.expiresAt ?? 0) <= now;
 
   const canCreateMandate =
     Boolean(
       walletSession &&
-        payload &&
-        merchant &&
-        commitments &&
-        !isMerchantRevoked &&
-        !recipientTampered &&
-        !isAssetMismatch &&
-        !isBuyerMismatch &&
-        !isExpired,
+      payload &&
+      merchant &&
+      commitments &&
+      contractConfig &&
+      payload.assetContractId === appConfig.allowedAssetContractId &&
+      !loadingChain &&
+      !chainError &&
+      createError?.layer !== 'rpc-storage' &&
+      routeMatches(payload, merchant) &&
+      !isMerchantRevoked &&
+      !recipientTampered &&
+      !isAssetMismatch &&
+      !isBuyerMismatch &&
+      !isExpired,
     ) && !creating;
 
   const handleCreateMandate = async () => {
@@ -210,7 +192,8 @@ export function PayRequestPage({
       onConnectWallet();
       return;
     }
-    if (!payload || !commitments) return;
+    if (!payload || !commitments || !canCreateMandate || payload.expiresAt <= Date.now() / 1000)
+      return;
 
     setCreateError(null);
     setCreating(true);
@@ -233,279 +216,183 @@ export function PayRequestPage({
     }
   };
 
+  const requestForm = (
+    <form onSubmit={handleFallbackDecode} className="space-y-4">
+      <label htmlFor={fallbackInputId}>Payment request link, fragment or JSON</label>
+      <textarea
+        rows={4}
+        id={fallbackInputId}
+        required
+        disabled={creating}
+        value={fallbackInput}
+        aria-invalid={!!decodeError}
+        aria-describedby={decodeError ? 'request-error' : undefined}
+        onChange={(e) => setFallbackInput(e.target.value)}
+      />
+      <div id="request-error">
+        <ErrorAlert error={decodeError} />
+      </div>
+      <Button type="submit" disabled={creating || !fallbackInput.trim()}>
+        Review request
+      </Button>
+    </form>
+  );
+  const mismatch = recipientTampered || routeVersionMismatch;
+  const expectedAsset = payload?.assetContractId === appConfig.allowedAssetContractId;
   return (
-    <div className="space-y-6">
-      <header className="border-b border-slate-800 pb-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-2xl font-semibold text-white">Review Payment Request</h1>
-          {requestId && (
-            <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 font-mono text-xs text-slate-300">
-              {requestId}
-            </span>
-          )}
-          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-200">
-            Approved — No funds reserved
-          </span>
-        </div>
-        <p className="mt-1 text-sm text-slate-300">
-          Verifies off-chain payment request claims directly against live Stellar Testnet on-chain
-          merchant routing before creating a non-custodial mandate.
-        </p>
-      </header>
-
-      <ErrorAlert error={decodeError} onDismiss={() => setDecodeError(null)} />
-      <ErrorAlert error={chainError} onDismiss={() => setChainError(null)} />
-      <ErrorAlert error={createError} onDismiss={() => setCreateError(null)} />
-
-      {/* Paste JSON / Link Fallback */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-        <h2 className="text-sm font-semibold text-white">
-          {payload ? 'Load Another Payment Request (Paste Link or JSON)' : 'Paste Payment Request Link or JSON'}
-        </h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Open a <code className="text-sky-300">/pay/:id#p=&lt;base64url&gt;</code> link from a
-          supplier, or paste the fragment URL / JSON payload below.
-        </p>
-        <form onSubmit={handleFallbackDecode} className="mt-3 space-y-2">
-          <label htmlFor={fallbackInputId} className="sr-only">
-            Payment request link or JSON payload
-          </label>
-          <textarea
-            id={fallbackInputId}
-            rows={3}
-            value={fallbackInput}
-            onChange={(e) => setFallbackInput(e.target.value)}
-            placeholder="Paste /pay/...#p=... link or PaymentRequestPayload JSON"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!fallbackInput.trim()}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-100 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
-          >
-            Decode &amp; Verify On-Chain
-          </button>
-        </form>
-      </section>
-
-      {/* Decoded Request + Live On-Chain Verification */}
-      {payload && (
-        <div className="space-y-5">
-          {loadingChain && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="rounded-xl border border-sky-500/30 bg-sky-950/25 p-4 text-xs text-sky-200"
-            >
-              Querying Stellar Testnet contract storage for live merchant route &amp; config…
+    <div className="mx-auto max-w-[800px] space-y-5">
+      <SectionHeader
+        title="Review payment request"
+        kicker="Buyer · Step 1 of 2"
+        description="Compare the supplier’s instructions with the registered route. Approval records terms only. Payment requires a separate signature."
+      />
+      {!payload ? (
+        <Card>{requestForm}</Card>
+      ) : (
+        <>
+          <Card className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <strong>Awaiting your approval</strong>
+              <code className="muted">{requestId}</code>
             </div>
-          )}
-
-          {/* Tampered Route Warning (UJ-05) */}
-          {(recipientTampered || routeVersionMismatch) && merchant && (
-            <div
-              role="alert"
-              className="rounded-xl border border-rose-500/60 bg-rose-950/50 p-5 text-sm text-rose-100"
-            >
-              <div className="flex items-center gap-2 font-bold text-rose-200">
-                <span aria-hidden="true">⚠</span>
-                TAMPERED / OUTDATED ROUTE DETECTED — DO NOT PAY CLAIMED ADDRESS
-              </div>
-              <p className="mt-1 text-xs text-rose-100">
-                The payment request’s claimed destination or route version does not match the live
-                on-chain merchant record on Stellar Testnet. Mandate creation is blocked for safety.
+            <div className="space-y-1 border-b border-line pb-5">
+              <p className="amount">
+                {expectedAsset
+                  ? formatAtomicToDecimal(payload.amountAtomic, assetDecimals) + ' RSDEMO'
+                  : payload.amountAtomic + ' atomic units'}
               </p>
-              <div className="mt-3 grid grid-cols-1 gap-2 rounded-lg border border-rose-500/30 bg-slate-950/70 p-3 font-mono text-xs md:grid-cols-2">
-                <div>
-                  <span className="text-rose-300">Claimed Recipient (Untrusted):</span>
-                  <div className="break-all text-rose-200">{payload.claimedRecipient}</div>
-                  <div className="text-rose-300">Claimed Route v{payload.claimedRouteVersion}</div>
+              <p className="muted">
+                {expectedAsset ? 'Demo Token — Not USDC' : 'Unrecognized token'} · Stellar Testnet
+              </p>
+            </div>
+            {isExpired && (
+              <p role="alert" className="failure">
+                Payment Request Expired. Ask for new instructions.
+              </p>
+            )}
+            {loadingChain && <p role="status">Checking supplier, token and invoice commitments…</p>}
+            <ErrorAlert error={chainError} />
+            {!loadingChain && !merchant && !chainError && (
+              <p className="warning">No verified merchant loaded. Approval is blocked.</p>
+            )}
+            {merchant && (
+              <>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h2>Demo supplier · {merchant.merchantId.slice(0, 8)}</h2>
+                  <StatusBadge status={merchant.status} />
                 </div>
-                <div>
-                  <span className="text-emerald-300">On-Chain Active Recipient (Authoritative):</span>
-                  <div className="break-all text-emerald-200">{merchant.activeRecipient}</div>
-                  <div className="text-emerald-300">On-Chain Route v{merchant.routeVersion}</div>
+                <p className="muted">
+                  Label derived from merchant ID. Demo issuer attestation does not verify invoice
+                  legitimacy or delivery.
+                </p>
+                <dl className="facts">
+                  <Fact label="Merchant ID">
+                    <AddressChip value={payload.merchantId} label="merchant ID" />
+                  </Fact>
+                  <Fact label="Demo issuer">
+                    <AddressChip value={merchant.issuer} label="issuer" />
+                  </Fact>
+                </dl>
+                {isMerchantRevoked && (
+                  <p role="alert" className="failure">
+                    Merchant authority revoked. Approval blocked.
+                  </p>
+                )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className={mismatch ? 'failure' : 'notice'}>
+                    <strong>Claimed · v{payload.claimedRouteVersion}</strong>
+                    <p>
+                      <AddressChip value={payload.claimedRecipient} label="claimed recipient" />
+                    </p>
+                  </div>
+                  <div className="notice">
+                    <strong>On-Chain Approved · v{merchant.routeVersion}</strong>
+                    <p>
+                      <AddressChip value={merchant.activeRecipient} label="registered recipient" />
+                    </p>
+                  </div>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {!loadingChain && merchant === null && !chainError && (
-            <div
-              role="alert"
-              className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-4 text-xs text-rose-100"
-            >
-              <strong>Merchant Not Found On-Chain:</strong> No active merchant exists for{' '}
-              <code className="break-all font-mono">{payload.merchantId}</code>.
-            </div>
-          )}
-
-          {isExpired && (
-            <div
-              role="alert"
-              className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-4 text-xs text-rose-100"
-            >
-              <strong>Payment Request Expired:</strong> The request’s expiry timestamp has already
-              passed. Ask the supplier for a fresh payment request.
-            </div>
-          )}
-
-          {isMerchantRevoked && (
-            <div
-              role="alert"
-              className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-4 text-xs text-rose-100"
-            >
-              <strong>Merchant Revoked:</strong> This supplier’s receiving authority has been
-              permanently revoked by the demo issuer.
-            </div>
-          )}
-
-          {isAssetMismatch && (
-            <div
-              role="alert"
-              className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-4 text-xs text-rose-100"
-            >
-              <strong>Unsupported Asset:</strong> Request asset{' '}
-              <code className="break-all font-mono">{payload.assetContractId}</code> does not match
-              on-chain <code className="break-all font-mono">{contractConfig?.allowedAsset}</code>.
-            </div>
-          )}
-
-          {/* Authoritative On-Chain Summary */}
-          <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-              <h2 className="text-base font-semibold text-white">
-                Authoritative On-Chain Payment Terms
-              </h2>
-              {merchant && <StatusBadge status={merchant.status} />}
-            </div>
-
-            <dl className="mt-4 divide-y divide-slate-800/80 text-xs">
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">Amount ({appConfig.allowedAssetLabel})</dt>
-                <dd className="font-mono text-sm font-semibold text-white">
-                  {formatAtomicToDecimal(payload.amountAtomic, assetDecimals)}{' '}
-                  {appConfig.allowedAssetCode}{' '}
-                  <span className="text-[11px] font-normal text-amber-300">
-                    (Demo Token — Not USDC)
-                  </span>
-                </dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">Authoritative On-Chain Recipient</dt>
-                <dd className="break-all font-mono text-emerald-200">
-                  {merchant ? (
-                    <a
-                      href={explorerAccountUrl(merchant.activeRecipient, appConfig.explorerBaseUrl)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline hover:text-emerald-100"
-                    >
-                      {merchant.activeRecipient}
-                    </a>
-                  ) : (
-                    '—'
-                  )}
-                </dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">On-Chain Route Version</dt>
-                <dd className="font-mono text-slate-100">
-                  {merchant ? `v${merchant.routeVersion}` : '—'}
-                </dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">Demo Issuer (Attester)</dt>
-                <dd className="break-all font-mono text-slate-200">
-                  {contractConfig?.issuer ?? merchant?.issuer ?? '—'}
-                </dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">Required Buyer Signer</dt>
-                <dd className="break-all font-mono text-slate-200">{payload.buyer}</dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">Supplier Invoice ID</dt>
-                <dd className="font-mono text-slate-100">{payload.supplierInvoiceId}</dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">invoice_key (SHA-256)</dt>
-                <dd className="break-all font-mono text-slate-300">
-                  {commitments?.invoiceKeyHex ?? '—'}
-                </dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">invoice_digest (JCS SHA-256)</dt>
-                <dd className="break-all font-mono text-slate-300">
-                  {commitments?.invoiceDigestHex ?? '—'}
-                </dd>
-              </div>
-
-              <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                <dt className="text-slate-400">Mandate Expiry</dt>
-                <dd className="font-mono text-slate-200">
-                  {new Date(payload.expiresAt * 1000).toISOString()} ({payload.expiresAt})
-                </dd>
-              </div>
-
-              {payload.memo && (
-                <div className="flex flex-col gap-1 py-2 sm:flex-row sm:justify-between">
-                  <dt className="text-slate-400">Memo</dt>
-                  <dd className="text-slate-200">{payload.memo}</dd>
-                </div>
+                {mismatch ? (
+                  <p role="alert" className="failure">
+                    <strong>
+                      Approval blocked. {recipientTampered ? 'Recipient differs. ' : ''}
+                      {routeVersionMismatch ? 'Route version differs.' : ''}
+                    </strong>{' '}
+                    No funds moved. Ask the supplier for updated instructions.
+                  </p>
+                ) : (
+                  !isMerchantRevoked && (
+                    <p className="success">
+                      Recipient and route version match the active supplier route.
+                    </p>
+                  )
+                )}
+              </>
+            )}
+            {(isAssetMismatch || !expectedAsset) && (
+              <p role="alert" className="failure">
+                Token mismatch. Request a new link for the approved asset.
+              </p>
+            )}
+            <dl className="facts">
+              <Fact label="Invoice reference">{payload.supplierInvoiceId}</Fact>
+              {payload.memo && <Fact label="Off-chain memo">{payload.memo}</Fact>}
+              <Fact label="Expires">{new Date(payload.expiresAt * 1000).toUTCString()}</Fact>
+              <Fact label="Buyer">
+                <AddressChip value={payload.buyer} label="buyer" />
+              </Fact>
+              {expectedAsset && (
+                <Fact label="RSDEMO issuer">
+                  <AddressChip value={appConfig.allowedAssetIssuer} label="asset issuer" />
+                </Fact>
+              )}
+              <Fact label="Token contract">
+                <AddressChip value={payload.assetContractId} label="token contract" />
+              </Fact>
+              {commitments && (
+                <>
+                  <Fact label="Invoice digest · resolved route">
+                    <AddressChip value={commitments.invoiceDigestHex} label="invoice digest" />
+                  </Fact>
+                  <Fact label="Invoice key">
+                    <AddressChip compact value={commitments.invoiceKeyHex} label="invoice key" />
+                  </Fact>
+                </>
               )}
             </dl>
-
-            {/* Disclosure & Buyer Action */}
-            <div className="mt-5 space-y-3 border-t border-slate-800 pt-4">
-              <div className="rounded-lg border border-sky-500/30 bg-sky-950/25 px-3.5 py-2.5 text-xs text-sky-100">
-                <strong>Approved — No funds reserved:</strong> Signing{' '}
-                <code className="font-mono">create_mandate</code> records your payment terms on
-                Stellar Testnet without moving or escrowing any tokens.
-              </div>
-
-              {isBuyerMismatch && walletSession && (
-                <div
-                  role="alert"
-                  className="rounded-lg border border-amber-500/45 bg-amber-950/35 px-3.5 py-2.5 text-xs text-amber-100"
-                >
-                  <strong>Buyer Wallet Mismatch:</strong> Connected wallet (
-                  <code className="break-all font-mono">{walletSession.address}</code>) does not
-                  match request buyer (<code className="break-all font-mono">{payload.buyer}</code>
-                  ).
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-3">
-                {!walletSession ? (
-                  <button
-                    type="button"
-                    onClick={onConnectWallet}
-                    className="rounded-lg bg-sky-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
-                  >
-                    Connect Buyer Wallet to Approve Terms
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateMandate()}
-                    disabled={!canCreateMandate}
-                    className="rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {creating ? 'Creating Mandate…' : 'Approve Terms (Create Mandate)'}
-                  </button>
-                )}
-              </div>
+            <WalletPanel
+              account={walletSession?.address}
+              role="buyer"
+              required={payload.buyer}
+              connect={onConnectWallet}
+              busy={creating}
+            />
+            <ErrorAlert error={createError} />
+            {createError?.layer === 'rpc-storage' && (
+              <p role="alert" className="warning">
+                Approval status is uncertain. Check the transaction on Stellar Expert before
+                refreshing the route and trying again.
+              </p>
+            )}
+            <p className="font-semibold">Approve only · No tokens will move. No funds reserved.</p>
+            <div className="actions">
+              <Button busy={creating} disabled={!canCreateMandate} onClick={handleCreateMandate}>
+                {creating ? 'Awaiting wallet and network confirmation…' : 'Approve terms'}
+              </Button>
+              <Button
+                className="outline-btn"
+                disabled={loadingChain || creating}
+                onClick={() => setPayload({ ...payload })}
+              >
+                Refresh route
+              </Button>
             </div>
-          </section>
-        </div>
+          </Card>
+          <details className="card">
+            <summary>Review another request</summary>
+            {requestForm}
+          </details>
+        </>
       )}
     </div>
   );

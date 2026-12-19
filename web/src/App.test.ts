@@ -22,3 +22,49 @@ describe('RouteSeal web foundation', () => {
     expect(typeof adapter.signTransaction).toBe('function');
   });
 });
+
+import {
+  distinctRecipient,
+  reviewedProposal,
+  routeMatches,
+  signerMatches,
+} from './components/guards';
+import type { Merchant, PaymentRequestPayload, RouteProposal } from './lib/types';
+import { DEFAULT_TESTNET_CONFIG } from './lib/config';
+describe('Signing guards', () => {
+  const merchant = {
+    merchantId: 'a'.repeat(64),
+    activeRecipient: DEFAULT_TESTNET_CONFIG.allowedAssetIssuer,
+    routeVersion: 3,
+    status: 'Active',
+  } as Merchant;
+  it('blocks a stale version even after rotating back to the same account', () => {
+    const request = {
+      merchantId: merchant.merchantId,
+      claimedRecipient: merchant.activeRecipient,
+      claimedRouteVersion: 3,
+    } as PaymentRequestPayload;
+    expect(routeMatches(request, merchant)).toBe(true);
+    expect(routeMatches({ ...request, claimedRouteVersion: 1 }, merchant)).toBe(false);
+    expect(routeMatches({ ...request, claimedRecipient: 'other' }, merchant)).toBe(false);
+    expect(routeMatches(request, { ...merchant, status: 'Revoked' })).toBe(false);
+  });
+  it('requires resolved matching authority', () => {
+    expect(signerMatches('account')).toBe(false);
+    expect(signerMatches('account', 'account')).toBe(true);
+    expect(signerMatches('changed', 'account')).toBe(false);
+  });
+  it('binds review to merchant and nonce', () => {
+    const proposal = { merchantId: merchant.merchantId, proposalNonce: '15' } as RouteProposal;
+    expect(reviewedProposal(merchant.merchantId, merchant, proposal, '15')).toBe(true);
+    expect(reviewedProposal('b'.repeat(64), merchant, proposal, '15')).toBe(false);
+    expect(reviewedProposal(merchant.merchantId, merchant, proposal, '16')).toBe(false);
+  });
+  it('only permits a valid distinct demo recipient', () => {
+    expect(distinctRecipient(' ' + merchant.activeRecipient + ' ', merchant.activeRecipient)).toBe(
+      false,
+    );
+    expect(distinctRecipient('invalid', merchant.activeRecipient)).toBe(false);
+    expect(distinctRecipient(merchant.activeRecipient, 'other')).toBe(true);
+  });
+});

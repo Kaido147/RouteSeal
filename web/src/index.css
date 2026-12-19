@@ -1,1 +1,166 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@theme {
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-mono: ui-monospace, Consolas, monospace;
+  --color-canvas: #faf8f5;
+  --color-surface: #fff;
+  --color-ink: #172338;
+  --color-secondary: #475569;
+  --color-line: #dce2ea;
+  --color-brand: #c2410c;
+  --color-peach: #fff1e6;
+  --color-success: #065f46;
+  --color-success-soft: #ecfdf5;
+  --color-warning: #854d0e;
+  --color-warning-soft: #fffbeb;
+  --color-danger: #991b1b;
+  --color-danger-soft: #fef2f2;
+  --color-unknown: #5b21b6;
+  --color-unknown-soft: #f5f3ff;
+  --color-focus: #1d4ed8;
+}
+@layer base {
+  body {
+    @apply bg-canvas text-ink;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  :where(header, main, footer, nav) * {
+    min-width: 0;
+  }
+  svg {
+    flex-shrink: 0;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.03em;
+    font-weight: 650;
+    line-height: 1.3;
+  }
+  h1 {
+    font-size: clamp(1.625rem, 3vw, 2rem);
+  }
+  h2 {
+    font-size: 1.3rem;
+  }
+  h3 {
+    font-size: 1.125rem;
+  }
+  label {
+    display: block;
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+  input:not([type='checkbox']),
+  textarea,
+  select {
+    @apply block w-full rounded-[10px] border border-slate-500 bg-white px-3 py-2.5 text-base text-ink placeholder:text-slate-500;
+    min-height: 46px;
+  }
+  input:read-only {
+    background: #f1f5f9;
+  }
+  input[type='checkbox'] {
+    width: 1.25rem;
+    height: 1.25rem;
+    flex: none;
+  }
+  summary {
+    cursor: pointer;
+    padding-block: 0.7rem;
+    font-weight: 600;
+  }
+  code,
+  pre {
+    white-space: pre-wrap;
+  }
+  a {
+    color: var(--color-brand);
+    text-underline-offset: 4px;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+}
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+@layer components {
+  .wrap {
+    @apply mx-auto w-full max-w-[1264px] px-4 md:px-6 lg:px-10;
+  }
+  .card {
+    @apply rounded-2xl border border-line bg-surface p-5 sm:p-6 shadow-xs;
+  }
+  .muted {
+    @apply text-sm leading-relaxed text-secondary;
+  }
+  .eyebrow {
+    @apply text-xs font-bold uppercase tracking-[.14em] text-brand;
+  }
+  .amount {
+    @apply font-mono text-3xl font-bold tracking-tight sm:text-4xl;
+  }
+  .btn {
+    @apply inline-flex min-h-12 max-w-full cursor-pointer items-center justify-center gap-2 rounded-[10px] bg-ink px-5 py-2 text-center text-[.94rem] font-semibold text-white transition-colors hover:bg-[#253650] hover:no-underline active:bg-slate-700;
+  }
+  .btn.brand {
+    @apply bg-brand hover:bg-orange-900;
+  }
+  .btn.danger {
+    @apply bg-danger hover:bg-red-950;
+  }
+  .btn.outline-btn {
+    @apply border border-slate-500 bg-white text-ink hover:bg-slate-100;
+  }
+  .btn.quiet {
+    @apply bg-transparent text-secondary hover:bg-slate-100;
+  }
+  .btn.small {
+    @apply min-h-11 px-3 text-sm;
+  }
+  .btn:disabled {
+    @apply cursor-not-allowed bg-slate-200 text-secondary;
+  }
+  .actions {
+    @apply flex flex-col flex-wrap gap-3 sm:flex-row sm:items-center;
+  }
+  .facts > div {
+    @apply grid grid-cols-1 gap-1 border-b border-line py-3 text-sm last:border-0 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] sm:items-center sm:gap-4;
+  }
+  .facts dt {
+    @apply text-secondary;
+  }
+  .facts dd {
+    font-weight: 550;
+  }
+  .notice,
+  .warning,
+  .failure,
+  .success {
+    @apply rounded-xl p-4 text-sm leading-relaxed;
+  }
+  .notice {
+    @apply bg-slate-100 text-secondary;
+  }
+  .warning {
+    @apply bg-warning-soft text-warning;
+  }
+  .failure {
+    @apply bg-danger-soft text-danger;
+  }
+  .success {
+    @apply bg-success-soft text-success;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
