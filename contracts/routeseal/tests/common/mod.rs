@@ -5,8 +5,10 @@ use routeseal::{
     SettlementReceipt,
 };
 use soroban_sdk::{
-    testutils::{Address as _, IssuerFlags, Ledger as _, MockAuth, MockAuthInvoke},
-    token, Address, BytesN, Env, IntoVal, InvokeError, Val, Vec as SorobanVec,
+    testutils::{Address as _, Events as _, IssuerFlags, Ledger as _, MockAuth, MockAuthInvoke},
+    token,
+    xdr::{ContractEventBody, ScVal},
+    Address, BytesN, Env, Event, IntoVal, InvokeError, Val, Vec as SorobanVec,
 };
 
 pub const INITIAL_LEDGER_TIMESTAMP: u64 = 1_700_000_000;
@@ -316,6 +318,28 @@ impl TestHarness {
         sub_recipient: &Address,
         sub_amount: i128,
     ) -> TryResult<SettlementReceipt> {
+        self.try_settle_mandate_with_sub_contract_as(
+            signer,
+            mandate_id,
+            expected_recipient,
+            &self.asset_id,
+            sub_buyer,
+            sub_recipient,
+            sub_amount,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_settle_mandate_with_sub_contract_as(
+        &self,
+        signer: &Address,
+        mandate_id: &BytesN<32>,
+        expected_recipient: Option<Address>,
+        sub_contract: &Address,
+        sub_buyer: &Address,
+        sub_recipient: &Address,
+        sub_amount: i128,
+    ) -> TryResult<SettlementReceipt> {
         self.env.mock_auths(&[MockAuth {
             address: signer,
             invoke: &MockAuthInvoke {
@@ -323,7 +347,7 @@ impl TestHarness {
                 fn_name: "settle_mandate",
                 args: (mandate_id.clone(), expected_recipient.clone()).into_val(&self.env),
                 sub_invokes: &[MockAuthInvoke {
-                    contract: &self.asset_id,
+                    contract: sub_contract,
                     fn_name: "transfer",
                     args: (sub_buyer.clone(), sub_recipient.clone(), sub_amount)
                         .into_val(&self.env),
@@ -333,5 +357,60 @@ impl TestHarness {
         }]);
         self.client()
             .try_settle_mandate(mandate_id, &expected_recipient)
+    }
+
+    pub fn try_settle_mandate_inner_auth_only(
+        &self,
+        mandate_id: &BytesN<32>,
+        expected_recipient: Option<Address>,
+        sub_buyer: &Address,
+        sub_recipient: &Address,
+        sub_amount: i128,
+    ) -> TryResult<SettlementReceipt> {
+        self.env.mock_auths(&[MockAuth {
+            address: sub_buyer,
+            invoke: &MockAuthInvoke {
+                contract: &self.asset_id,
+                fn_name: "transfer",
+                args: (sub_buyer.clone(), sub_recipient.clone(), sub_amount).into_val(&self.env),
+                sub_invokes: &[],
+            },
+        }]);
+        self.client()
+            .try_settle_mandate(mandate_id, &expected_recipient)
+    }
+
+    pub fn assert_contract_event<E: Event>(&self, expected: E, expected_topic: &str) {
+        let contract_events = self
+            .env
+            .events()
+            .all()
+            .filter_by_contract(&self.contract_id);
+        assert_eq!(
+            contract_events,
+            std::vec![expected.to_xdr(&self.env, &self.contract_id)],
+            "unexpected RouteSeal contract event for topic {expected_topic}"
+        );
+        let raw_event = &contract_events.events()[0];
+        let ContractEventBody::V0(body) = &raw_event.body;
+        match body.topics.first() {
+            Some(ScVal::Symbol(sym)) => {
+                assert_eq!(sym.0.as_slice(), expected_topic.as_bytes());
+            }
+            other => panic!("expected Symbol topic[0] '{expected_topic}', got {other:?}"),
+        }
+    }
+
+    pub fn assert_no_contract_events(&self) {
+        let contract_events = self
+            .env
+            .events()
+            .all()
+            .filter_by_contract(&self.contract_id);
+        assert!(
+            contract_events.events().is_empty(),
+            "expected zero RouteSeal contract events, found {}",
+            contract_events.events().len()
+        );
     }
 }
