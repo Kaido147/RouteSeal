@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "contractId": "CDSFQT7BTU75GMJ7RUDGCY4V76ITV42SFBDCX22HCFJ76Z74DA4I644T",
+  "wasmHash": "32199d6422d8d302ea4a4480cccd77c5868b2df3aab3fd5d155aa3d79252cfa3",
+  "wasmBytes": 26294,
+  "assetCode": "RSDEMO",
+  "assetIssuer": "GAU6GZZCNA6L63DZCXZTA32MOVO3BVZU44KVMKUWVWX5GRF7DGE5CORA",
+  "assetContractId": "CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ",
+  "assetDecimals": 7,
+  "protocolVersion": 30,
+  "rpcVersion": "30.0.1-6b6ec60c8bde5a93984b6290065d3882d384b25d",
+  "sdkVersion": "17.5.0",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "horizonUrl": "https://horizon-testnet.stellar.org",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "deployedAt": "2026-12-19T05:25:10.968Z",
+  "deployedLedger": 6326851,
+  "deploymentSaltHex": "130a663c927ec10ef8a9245aa02983afb24c027933505ab915c810881baec26b",
+  "txHashes": {
+    "deploySac": "bbaad26426d4561244890d136c9f6641ea58810b1dc80385705244251c58d806",
+    "uploadWasm": "a75d43834683b74b1a666049a225824f3654ba6e0849b747e4d3e79f01daf30d",
+    "deployContract": "d2175794454c2d384152722967f56a467ee359c8a5ad63aab44f21d70bd1faf2"
+  },
+  "rolePublicKeys": {
+    "routeseal-issuer": "GCPGYCGRQRMPF6X3DPUZ2TT27ULHJ2DXFUQD6SYOK2PA2GLXG2PQTMTN",
+    "routeseal-asset-issuer": "GAU6GZZCNA6L63DZCXZTA32MOVO3BVZU44KVMKUWVWX5GRF7DGE5CORA",
+    "routeseal-merchant-admin": "GCJV7RAA5SOWGE56AX4JLLZXRJ4QWVE42FVSTAUGIJEHMPKNBS4VDZU7",
+    "routeseal-recipient-v1": "GBV6IYCANILCAW4OEP2YJH2NLEKPF6A6EZJTXAU557LJUFY4AS64Q35X",
+    "routeseal-recipient-v2": "GDXZ5OUN3U6JGBO6JKFS55UBTPRKWFV4W3ZKJTKSW3OAC3PWDP4RBSIS",
+    "routeseal-recipient-notrust": "GAZMN5HOS4ET6Z4S2635HHV46FJHDVDO2K3VE4DDV7OKC45SUJ23W6YM",
+    "routeseal-buyer": "GCJFFUZEAEGUMUVKSQGMUJPSYEM74F3UN5V5KVQQ4M62Q2PHQPNMA3XH",
+    "routeseal-attacker": "GCJJ7YYUCYMM7RUWLS4O6X6WBQLHMLT5BRWR7WQUVQCLCBNJ7XSF35J5"
+  }
+}

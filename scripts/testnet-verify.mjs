@@ -655,6 +655,10 @@ async function getSacBalance(sdk, rpcServer, sourcePublicKey, assetContractId, h
     sdk.Address.fromString(holderAddress).toScVal(),
   ]);
   if (!res.ok) {
+    // Classic SAC returns Contract Error #13 (TrustlineMissingError) when a G... account has no trustline.
+    if (typeof res.error === 'string' && /Error\(Contract,\s*#13\)/i.test(res.error)) {
+      return 0n;
+    }
     throw new Error(`Failed reading SAC balance for ${holderAddress}: ${res.error}`);
   }
   return BigInt(res.value);

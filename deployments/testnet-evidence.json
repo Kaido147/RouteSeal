@@ -1,0 +1,394 @@
+{
+  "schemaVersion": 1,
+  "runId": "1797657994023-2568c1b8",
+  "verifiedAt": "2026-12-19T05:28:04.638Z",
+  "network": {
+    "passphrase": "Test SDF Network ; September 2015",
+    "rpcUrl": "https://soroban-testnet.stellar.org",
+    "horizonUrl": "https://horizon-testnet.stellar.org",
+    "sdkVersion": "17.5.0"
+  },
+  "deployment": {
+    "contractId": "CDSFQT7BTU75GMJ7RUDGCY4V76ITV42SFBDCX22HCFJ76Z74DA4I644T",
+    "assetContractId": "CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ",
+    "assetCode": "RSDEMO",
+    "assetIssuer": "GAU6GZZCNA6L63DZCXZTA32MOVO3BVZU44KVMKUWVWX5GRF7DGE5CORA",
+    "wasmHash": "32199d6422d8d302ea4a4480cccd77c5868b2df3aab3fd5d155aa3d79252cfa3"
+  },
+  "offlineInvoiceVectorParity": {
+    "checked": true,
+    "validVectorsPassed": 12
+  },
+  "sec04": {
+    "passed": true,
+    "protocolVersion": 30,
+    "rpcVersion": "30.0.1-6b6ec60c8bde5a93984b6290065d3882d384b25d",
+    "captiveCoreVersion": "stellar-core 30.0.0 (0e49751aa9ddf892302cca02cea7f3f5d97df9f1)",
+    "health": {
+      "status": "healthy",
+      "latestLedger": 6326867,
+      "latestLedgerCloseTime": "1797657990",
+      "oldestLedger": 6205908,
+      "oldestLedgerCloseTime": "1797053191",
+      "ledgerRetentionWindow": 120960
+    },
+    "config": {
+      "allowed_asset": "CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ",
+      "issuer": "GCPGYCGRQRMPF6X3DPUZ2TT27ULHJ2DXFUQD6SYOK2PA2GLXG2PQTMTN",
+      "schema_version": 1
+    },
+    "schemaVersion": 1,
+    "assetDecimals": 7,
+    "merchantId": "95fc7d2a29b3662b4af372973685488e5d1b8f61b6a41d1166df95a8e6450828",
+    "txHashes": {
+      "proposeMerchant": "5fe13afd5f63f02a4daced4a5c2e1e1e91ead3606f45c9bbf3d5742cf8648c82",
+      "acceptMerchant": "17ba887070314806235e08ba20e9255b1f38d381482698e49f3a94f99a2cdf74",
+      "createMandateV1": "f27ff9d4edddcf85b1e8617b29e432dc047e3417e58c237999da286ec0eda3f6",
+      "settleMandateV1": "9549d798939b8318d9f17eb3f703f6d2b2c24bf7bff5171e0a50ad6132710ad6"
+    },
+    "ledgers": {
+      "proposeMerchant": 6326869,
+      "acceptMerchant": 6326870,
+      "createMandateV1": 6326871,
+      "settleMandateV1": 6326872
+    }
+  },
+  "sec01": {
+    "passed": true,
+    "trustlinePreflight": {
+      "buyer": {
+        "accountExists": true,
+        "hasTrustline": true,
+        "balance": "999.0000000",
+        "isAuthorized": true
+      },
+      "recipientV1": {
+        "accountExists": true,
+        "hasTrustline": true,
+        "balance": "1.0000000",
+        "isAuthorized": true
+      },
+      "recipientV2": {
+        "accountExists": true,
+        "hasTrustline": true,
+        "balance": "0.0000000",
+        "isAuthorized": true
+      },
+      "recipientNoTrust": {
+        "accountExists": true,
+        "hasTrustline": false,
+        "balance": null,
+        "isAuthorized": false
+      }
+    },
+    "happyPathV1": {
+      "mandateId": "df6e592bf07706eaf03d0e1c1e371213d8139d8a9c3e6d461ed7d0b2a43e0f62",
+      "invoiceKey": "619d371f631222c1f7e29630ae844df76c005f0e367ca8d4be4954e060c2e2fb",
+      "invoiceDigest": "c6ea595256d25e804e4c6b5cef32c12f2c58fac4c9b05dde400e20b15789f5fb",
+      "amountAtomic": "10000000",
+      "createTxHash": "f27ff9d4edddcf85b1e8617b29e432dc047e3417e58c237999da286ec0eda3f6",
+      "settleTxHash": "9549d798939b8318d9f17eb3f703f6d2b2c24bf7bff5171e0a50ad6132710ad6",
+      "settledLedger": 6326872,
+      "balances": {
+        "buyerBefore": "9990000000",
+        "buyerAfterCreate": "9990000000",
+        "buyerAfterSettle": "9980000000",
+        "recipientV1Before": "10000000",
+        "recipientV1After": "20000000"
+      },
+      "receipt": {
+        "amount_atomic": "10000000",
+        "asset": "CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ",
+        "buyer": "GCJFFUZEAEGUMUVKSQGMUJPSYEM74F3UN5V5KVQQ4M62Q2PHQPNMA3XH",
+        "identity_digest_snapshot": "2329d0063d85742e8c06a3a46c96e6b1a3dde93662aabc1d1af40244b3bcc8e5",
+        "invoice_digest": "c6ea595256d25e804e4c6b5cef32c12f2c58fac4c9b05dde400e20b15789f5fb",
+        "issuer": "GCPGYCGRQRMPF6X3DPUZ2TT27ULHJ2DXFUQD6SYOK2PA2GLXG2PQTMTN",
+        "mandate_id": "df6e592bf07706eaf03d0e1c1e371213d8139d8a9c3e6d461ed7d0b2a43e0f62",
+        "merchant_id": "95fc7d2a29b3662b4af372973685488e5d1b8f61b6a41d1166df95a8e6450828",
+        "recipient": "GBV6IYCANILCAW4OEP2YJH2NLEKPF6A6EZJTXAU557LJUFY4AS64Q35X",
+        "route_version": 1,
+        "settled_at": "1797658015",
+        "settled_ledger": 6326872
+      },
+      "invoiceIndex": {
+        "active_mandate": null,
+        "buyer": "GCJFFUZEAEGUMUVKSQGMUJPSYEM74F3UN5V5KVQQ4M62Q2PHQPNMA3XH",
+        "invoice_key": "619d371f631222c1f7e29630ae844df76c005f0e367ca8d4be4954e060c2e2fb",
+        "merchant_id": "95fc7d2a29b3662b4af372973685488e5d1b8f61b6a41d1166df95a8e6450828",
+        "revision": 1,
+        "settled_mandate": "df6e592bf07706eaf03d0e1c1e371213d8139d8a9c3e6d461ed7d0b2a43e0f62"
+      },
+      "mandateSettledEvent": {
+        "matchedCount": 1,
+        "eventId": "0027173708325994496-0000000001",
+        "ledger": 6326872,
+        "txHash": "9549d798939b8318d9f17eb3f703f6d2b2c24bf7bff5171e0a50ad6132710ad6"
+      }
+    },
+    "tamperedExpectedRecipientT14": {
+      "mandateId": "70f100ab93e832cc587ceefcd4f5114290f5381640a7f30caa13831f46eff160",
+      "createTxHash": "f8a56eb9c9324ecb969a7874b782be11a32fa2d40dba87f65848c393205d2506",
+      "cancelCleanupTxHash": "e5a08e7f4177bbb72c5695408759db808313c3442eb9d9071f1b4cfd560e205a",
+      "expectedError": "RouteUnauthorized (#6)",
+      "observed": {
+        "phase": "simulation",
+        "classification": {
+          "layer": "contract-error",
+          "prdCode": "ERR_ROUTE_UNAUTHORIZED",
+          "contractErrorCode": 6,
+          "routeSealVariant": "RouteUnauthorized",
+          "rawSummary": "HostError: Error(Contract, #6)"
+        }
+      },
+      "balancesUnchanged": {
+        "buyerBefore": "9980000000",
+        "buyerAfter": "9980000000",
+        "attackerBefore": "0",
+        "attackerAfter": "0"
+      }
+    },
+    "missingTrustlineAtomicRollback": {
+      "proposeRouteTxHash": "a33b5baf56e7f8cb051739147d9e0ea108ada8a4912fb8d50b78577cc905186c",
+      "approveRouteTxHash": "f68dc30c056c088b3f8ce1b4cf1292a6d863a18898bedaed5acdf7aa42802904",
+      "createMandateTxHash": "1e233cdf78117797936ee052f2000b79b6874261885e047bc8c5c338201560a4",
+      "mandateId": "efb8e76e80648664c5a383912ada79141495919b235553d57423da3015bc3a7e",
+      "observedFailure": {
+        "phase": "simulation",
+        "error": "HostError: Error(Contract, #16)",
+        "classification": {
+          "layer": "contract-error",
+          "prdCode": "ERR_TOKEN_TRANSFER",
+          "contractErrorCode": 16,
+          "routeSealVariant": "TokenTransferFailed",
+          "rawSummary": "HostError: Error(Contract, #16)"
+        },
+        "diagnosticEvents": [
+          {
+            "topics": [
+              "fn_call",
+              "e4584fe19d3fd3313f8d06616395ff913af35228462beb471153ff67fc18388f",
+              "settle_mandate"
+            ],
+            "data": [
+              "efb8e76e80648664c5a383912ada79141495919b235553d57423da3015bc3a7e",
+              "GAZMN5HOS4ET6Z4S2635HHV46FJHDVDO2K3VE4DDV7OKC45SUJ23W6YM"
+            ]
+          },
+          {
+            "topics": [
+              "fn_call",
+              "12b39c804b67a2714f6e830447a974a99209806649e6206c99f7c0429d665c99",
+              "balance"
+            ],
+            "data": "GCJFFUZEAEGUMUVKSQGMUJPSYEM74F3UN5V5KVQQ4M62Q2PHQPNMA3XH"
+          },
+          {
+            "topics": [
+              "fn_return",
+              "balance"
+            ],
+            "data": "9980000000"
+          },
+          {
+            "topics": [
+              "fn_call",
+              "12b39c804b67a2714f6e830447a974a99209806649e6206c99f7c0429d665c99",
+              "transfer"
+            ],
+            "data": [
+              "GCJFFUZEAEGUMUVKSQGMUJPSYEM74F3UN5V5KVQQ4M62Q2PHQPNMA3XH",
+              "GAZMN5HOS4ET6Z4S2635HHV46FJHDVDO2K3VE4DDV7OKC45SUJ23W6YM",
+              "10000000"
+            ]
+          },
+          {
+            "topics": [
+              "error",
+              {
+                "type": "contract",
+                "code": 13
+              }
+            ],
+            "data": [
+              "trustline entry is missing for account",
+              "GAZMN5HOS4ET6Z4S2635HHV46FJHDVDO2K3VE4DDV7OKC45SUJ23W6YM"
+            ]
+          },
+          {
+            "topics": [
+              "error",
+              {
+                "type": "contract",
+                "code": 13
+              }
+            ],
+            "data": [
+              "contract try_call failed",
+              "transfer",
+              [
+                "GCJFFUZEAEGUMUVKSQGMUJPSYEM74F3UN5V5KVQQ4M62Q2PHQPNMA3XH",
+                "GAZMN5HOS4ET6Z4S2635HHV46FJHDVDO2K3VE4DDV7OKC45SUJ23W6YM",
+                "10000000"
+              ]
+            ]
+          },
+          {
+            "topics": [
+              "error",
+              {
+                "type": "contract",
+                "code": 16
+              }
+            ],
+            "data": "escalating Ok(ScErrorType::Contract) frame-exit to Err"
+          }
+        ]
+      },
+      "atomicRollbackProof": {
+        "mandateStatusRemainsActive": true,
+        "invoiceIndexSettledMandateIsNull": true,
+        "invoiceIndexActiveMandatePreserved": true,
+        "getReceiptRejected": true,
+        "getReceiptError": {
+          "layer": "contract-error",
+          "prdCode": "ERR_MANDATE_UNKNOWN",
+          "contractErrorCode": 7,
+          "routeSealVariant": "MandateUnknown",
+          "rawSummary": "HostError: Error(Contract, #7)"
+        },
+        "buyerBalanceBefore": "9980000000",
+        "buyerBalanceAfter": "9980000000"
+      }
+    },
+    "routeRotationStaleCancelReissueV2": {
+      "proposeRouteV2TxHash": "71a68f0b15249654a02e8ad3586c19fa1802fe5401da2f39be0403909d1dae36",
+      "approveRouteV2TxHash": "7015d7b12d8c356e6b760f5a0afe625af376422b770e7f3bf8eea5fbd25bf82f",
+      "newRouteVersion": 3,
+      "staleSettlementAttempt": {
+        "phase": "simulation",
+        "classification": {
+          "layer": "contract-error",
+          "prdCode": "ERR_ROUTE_STALE",
+          "contractErrorCode": 5,
+          "routeSealVariant": "RouteStale",
+          "rawSummary": "HostError: Error(Contract, #5)"
+        }
+      },
+      "cancelStaleTxHash": "26eda30adc8d8478f27fe448e43ee8724419ce69f8dcab6e24b420c34d17f2a2",
+      "reissueMandateId": "84fb7d69180724656647c1ea2e84fcec398aa54c540aa1f21b7232505cc2c12c",
+      "reissueRevision": 2,
+      "reissueCreateTxHash": "9a00a98607eb4285899fb4c281e3fa03736440da7c8a85c05e07309474c7fcf5",
+      "reissueSettleTxHash": "987182b89126b2448ade8cf94398f878fbb449e9c7c117a85ca98794f858b647",
+      "reissueSettledLedger": 6326883,
+      "balances": {
+        "buyerBefore": "9980000000",
+        "buyerAfter": "9970000000",
+        "recipientV2Before": "0",
+        "recipientV2After": "10000000"
+      }
+    }
+  },
+  "sec02": {
+    "passed": true,
+    "mandateId": "68451ef207daf4a0c2e51cb2d532bfcd050d93c13ccccf08cb6a9e2e2b830988",
+    "createTxHash": "db1d5bc2b9843622500876faf2419201dd2d082d178a16b81a1289a5ca13e02e",
+    "sameSequenceContention": {
+      "sharedAccountSequence": "27173570887024653",
+      "txA": {
+        "tag": "txA",
+        "txHash": "bdb573dccf3db1980fb81350b44ff899b90e9dab2969516dab3cf3a0b1392fd7",
+        "sendStatus": "PENDING",
+        "finalStatus": "SUCCESS",
+        "ledger": 6326885,
+        "errorResultType": null
+      },
+      "txB": {
+        "tag": "txB",
+        "txHash": "817ba6661c85eb1c1cfad030c024a74eef181a223e47bd8bb962e078485ea431",
+        "sendStatus": "TRY_AGAIN_LATER",
+        "finalStatus": "REJECTED_AT_SUBMISSION",
+        "ledger": null,
+        "errorResultType": "TRY_AGAIN_LATER"
+      },
+      "winnerTxHash": "bdb573dccf3db1980fb81350b44ff899b90e9dab2969516dab3cf3a0b1392fd7",
+      "winnerLedger": 6326885,
+      "loserRejection": {
+        "tag": "txB",
+        "txHash": "817ba6661c85eb1c1cfad030c024a74eef181a223e47bd8bb962e078485ea431",
+        "sendStatus": "TRY_AGAIN_LATER",
+        "finalStatus": "REJECTED_AT_SUBMISSION",
+        "ledger": null,
+        "errorResultType": "TRY_AGAIN_LATER"
+      }
+    },
+    "sequentialNonceContention": {
+      "phase": "simulation",
+      "classification": {
+        "layer": "contract-error",
+        "prdCode": "ERR_MANDATE_TERMINAL",
+        "contractErrorCode": 10,
+        "routeSealVariant": "MandateTerminal",
+        "rawSummary": "HostError: Error(Contract, #10)"
+      }
+    },
+    "singleTransferAndReceiptProof": {
+      "buyerBefore": "9970000000",
+      "buyerAfter": "9960000000",
+      "recipientV2Before": "10000000",
+      "recipientV2After": "20000000",
+      "receiptSettledLedger": 6326885
+    }
+  },
+  "sec09": {
+    "passed": true,
+    "inspectedMandateId": "df6e592bf07706eaf03d0e1c1e371213d8139d8a9c3e6d461ed7d0b2a43e0f62",
+    "entries": {
+      "settledMandate": {
+        "tier": "critical",
+        "latestLedger": 6326885,
+        "liveUntilLedgerSeq": 8400471,
+        "remainingLedgers": 2073586,
+        "approxRemainingDays": 120
+      },
+      "settledInvoiceIndex": {
+        "tier": "critical",
+        "latestLedger": 6326885,
+        "liveUntilLedgerSeq": 8400471,
+        "remainingLedgers": 2073586,
+        "approxRemainingDays": 120
+      },
+      "settlementReceipt": {
+        "tier": "critical",
+        "latestLedger": 6326885,
+        "liveUntilLedgerSeq": 9437171,
+        "remainingLedgers": 3110286,
+        "approxRemainingDays": 179.99
+      },
+      "merchant": {
+        "tier": "standard",
+        "latestLedger": 6326885,
+        "liveUntilLedgerSeq": 8400470,
+        "remainingLedgers": 2073585,
+        "approxRemainingDays": 120
+      },
+      "contractInstance": {
+        "tier": "standard",
+        "latestLedger": 6326885,
+        "liveUntilLedgerSeq": 8400451,
+        "remainingLedgers": 2073566,
+        "approxRemainingDays": 120
+      }
+    },
+    "criticalExceedsOrMatchesStandard": true,
+    "archivalLimitation": "Public Stellar Testnet (~180-day persistent max_ttl) cannot accelerate ledger sequence to trigger live TTL expiration/archival; archived-entry restoration (T-29) is verified in local Soroban test environments and retained as a documented live-Testnet limitation."
+  },
+  "summary": {
+    "allPassed": true,
+    "suites": {
+      "SEC_04": "PASS",
+      "SEC_01": "PASS",
+      "SEC_02": "PASS",
+      "SEC_09": "PASS"
+    }
+  }
+}
