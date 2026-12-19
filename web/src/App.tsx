@@ -142,12 +142,13 @@ export function App({ initialPath }: AppProps) {
           <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-center space-y-3">
             <h1 className="text-xl font-semibold text-white">Page Not Found</h1>
             <p className="text-sm text-slate-300">
-              No RouteSeal route matches <code className="font-mono">{route.pathname}</code>.
+              No RouteSeal route matches{' '}
+              <code className="break-all font-mono">{route.pathname}</code>.
             </p>
             <button
               type="button"
               onClick={() => handleNavigate('/')}
-              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
             >
               Return to Overview
             </button>

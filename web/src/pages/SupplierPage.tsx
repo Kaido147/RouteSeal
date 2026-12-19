@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { DEFAULT_ASSET_DECIMALS, parseDecimalToAtomic } from '../lib/amount/index.ts';
@@ -37,6 +37,7 @@ export function SupplierPage({
 
   // Merchant lookup state
   const [lookupId, setLookupId] = useState<string>('');
+  const [lookedUpId, setLookedUpId] = useState<string>('');
   const [isLookingUp, setIsLookingUp] = useState<boolean>(false);
   const [merchant, setMerchant] = useState<Merchant | null>(null);
   const [pendingMerchant, setPendingMerchant] = useState<PendingMerchantRegistration | null>(null);
@@ -77,6 +78,18 @@ export function SupplierPage({
   } | null>(null);
   const [copiedField, setCopiedField] = useState<'url' | 'json' | null>(null);
 
+  const lookupInputId = useId();
+  const newRecipientInputId = useId();
+  const proposalNonceInputId = useId();
+  const reqMerchantIdInputId = useId();
+  const reqInvoiceIdInputId = useId();
+  const reqBuyerInputId = useId();
+  const reqRecipientInputId = useId();
+  const reqAmountDisplayInputId = useId();
+  const reqRouteVersionInputId = useId();
+  const reqExpiryHoursInputId = useId();
+  const reqMemoInputId = useId();
+
   const loadMerchantState = async (merchantId: string) => {
     const cleanId = merchantId.trim();
     if (!cleanId) return;
@@ -91,6 +104,7 @@ export function SupplierPage({
       setMerchant(m);
       setPendingMerchant(pending);
       setRouteProposal(proposal);
+      setLookedUpId(cleanId);
 
       if (m) {
         setReqMerchantId(m.merchantId);
@@ -298,6 +312,7 @@ export function SupplierPage({
       {successNotice && (
         <div
           role="status"
+          aria-live="polite"
           className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4 text-xs text-emerald-100"
         >
           <p className="font-semibold text-emerald-200">{successNotice.message}</p>
@@ -319,7 +334,11 @@ export function SupplierPage({
       <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-5">
         <h2 className="text-base font-semibold text-white">1. Look Up Merchant On-Chain</h2>
         <form onSubmit={handleLookupSubmit} className="mt-3 flex flex-col gap-2 sm:flex-row">
+          <label htmlFor={lookupInputId} className="sr-only">
+            Merchant ID (64-char hex)
+          </label>
           <input
+            id={lookupInputId}
             type="text"
             required
             value={lookupId}
@@ -330,11 +349,18 @@ export function SupplierPage({
           <button
             type="submit"
             disabled={isLookingUp || !lookupId.trim()}
-            className="shrink-0 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+            className="shrink-0 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
           >
             {isLookingUp ? 'Fetching…' : 'Load Merchant'}
           </button>
         </form>
+
+        {!isLookingUp && lookedUpId && !merchant && !pendingMerchant && !error && (
+          <p className="mt-3 text-xs text-slate-400">
+            No active or pending merchant found on Stellar Testnet for{' '}
+            <code className="break-all font-mono text-slate-300">{lookedUpId}</code>.
+          </p>
+        )}
 
         {/* Active Merchant Details */}
         {merchant && (
@@ -388,8 +414,9 @@ export function SupplierPage({
 
             {walletSession && !isPendingAdminMatch && (
               <div className="rounded border border-amber-500/40 bg-amber-950/40 px-3 py-2 text-amber-200">
-                Role Guard: Connected wallet ({walletSession.address}) is not{' '}
-                <code className="font-mono">{pendingMerchant.admin}</code>.
+                Role Guard: Connected wallet (
+                <code className="break-all font-mono">{walletSession.address}</code>) is not{' '}
+                <code className="break-all font-mono">{pendingMerchant.admin}</code>.
               </div>
             )}
 
@@ -397,7 +424,7 @@ export function SupplierPage({
               type="button"
               onClick={() => void handleAcceptMerchant()}
               disabled={accepting || (Boolean(walletSession) && !isPendingAdminMatch)}
-              className="rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {!walletSession
                 ? 'Connect Admin Wallet to Accept'
@@ -417,7 +444,7 @@ export function SupplierPage({
             <div className="break-all font-mono text-slate-200">
               Proposed Recipient: {routeProposal.proposedRecipient}
             </div>
-            <div className="font-mono text-slate-300">
+            <div className="break-all font-mono text-slate-300">
               Nonce: {routeProposal.proposalNonce} · Proposed by: {routeProposal.proposedBy}
             </div>
           </div>
@@ -434,19 +461,24 @@ export function SupplierPage({
 
         {merchant && walletSession && !isMerchantAdminMatch && (
           <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-xs text-amber-200">
-            Role Guard: Connected wallet ({walletSession.address}) is not{' '}
-            <code className="font-mono">{merchant.admin}</code>.
+            Role Guard: Connected wallet (
+            <code className="break-all font-mono">{walletSession.address}</code>) is not{' '}
+            <code className="break-all font-mono">{merchant.admin}</code>.
           </div>
         )}
 
         <form onSubmit={(e) => void handleProposeRoute(e)} className="mt-4 space-y-3">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <div className="md:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={newRecipientInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Proposed New Recipient (G…)
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <input
+                  id={newRecipientInputId}
                   type="text"
                   required
                   value={newRecipient}
@@ -461,7 +493,7 @@ export function SupplierPage({
                   type="button"
                   onClick={() => void handleCheckProposedTrustline()}
                   disabled={checkingProposedTrustline || !newRecipient.trim()}
-                  className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                  className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
                 >
                   {checkingProposedTrustline ? 'Checking…' : 'Check RSDEMO Trustline'}
                 </button>
@@ -469,10 +501,14 @@ export function SupplierPage({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={proposalNonceInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Proposal Nonce (u64)
               </label>
               <input
+                id={proposalNonceInputId}
                 type="text"
                 required
                 value={proposalNonce}
@@ -505,7 +541,7 @@ export function SupplierPage({
               !(merchant?.merchantId || lookupId.trim()) ||
               Boolean(merchant && walletSession && !isMerchantAdminMatch)
             }
-            className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {!walletSession
               ? 'Connect Admin Wallet to Propose Route'
@@ -531,10 +567,14 @@ export function SupplierPage({
         <form onSubmit={(e) => void handleGenerateRequest(e)} className="mt-4 space-y-3">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={reqMerchantIdInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Merchant ID (64-char hex)
               </label>
               <input
+                id={reqMerchantIdInputId}
                 type="text"
                 required
                 value={reqMerchantId}
@@ -545,10 +585,14 @@ export function SupplierPage({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={reqInvoiceIdInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Supplier Invoice ID
               </label>
               <input
+                id={reqInvoiceIdInputId}
                 type="text"
                 required
                 value={reqInvoiceId}
@@ -559,10 +603,14 @@ export function SupplierPage({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={reqBuyerInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Buyer Account (G…)
               </label>
               <input
+                id={reqBuyerInputId}
                 type="text"
                 required
                 value={reqBuyer}
@@ -573,10 +621,14 @@ export function SupplierPage({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={reqRecipientInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Claimed Receiving Address (G…)
               </label>
               <input
+                id={reqRecipientInputId}
                 type="text"
                 required
                 value={reqRecipient}
@@ -587,10 +639,14 @@ export function SupplierPage({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={reqAmountDisplayInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Amount ({appConfig.allowedAssetLabel})
               </label>
               <input
+                id={reqAmountDisplayInputId}
                 type="text"
                 required
                 value={reqAmountDisplay}
@@ -602,10 +658,14 @@ export function SupplierPage({
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-200">
+                <label
+                  htmlFor={reqRouteVersionInputId}
+                  className="mb-1 block text-xs font-medium text-slate-200"
+                >
                   Route Version
                 </label>
                 <input
+                  id={reqRouteVersionInputId}
                   type="number"
                   min={1}
                   required
@@ -615,10 +675,14 @@ export function SupplierPage({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-200">
+                <label
+                  htmlFor={reqExpiryHoursInputId}
+                  className="mb-1 block text-xs font-medium text-slate-200"
+                >
                   Expires In (hours)
                 </label>
                 <input
+                  id={reqExpiryHoursInputId}
                   type="number"
                   min={1}
                   max={2160}
@@ -632,10 +696,14 @@ export function SupplierPage({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-200">
+            <label
+              htmlFor={reqMemoInputId}
+              className="mb-1 block text-xs font-medium text-slate-200"
+            >
               Memo (optional)
             </label>
             <input
+              id={reqMemoInputId}
               type="text"
               value={reqMemo}
               onChange={(e) => setReqMemo(e.target.value)}
@@ -647,7 +715,7 @@ export function SupplierPage({
           <button
             type="submit"
             disabled={generatingReq}
-            className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+            className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"
           >
             {generatingReq ? 'Computing Commitments…' : 'Generate Payment Request Link'}
           </button>

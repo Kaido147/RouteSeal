@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { explorerAccountUrl, explorerContractUrl, explorerTxUrl, getAppConfig } from '../lib/config.ts';
@@ -48,6 +48,15 @@ export function IssuerPage({
     null,
   );
 
+  const pmMerchantIdInputId = useId();
+  const pmIdentityDigestInputId = useId();
+  const pmAdminInputId = useId();
+  const pmRecipientInputId = useId();
+  const arMerchantIdInputId = useId();
+  const arProposalNonceInputId = useId();
+  const rmMerchantIdInputId = useId();
+  const rmConfirmedInputId = useId();
+
   // Propose merchant state
   const [pmMerchantId, setPmMerchantId] = useState<string>('');
   const [pmAdmin, setPmAdmin] = useState<string>('');
@@ -60,6 +69,7 @@ export function IssuerPage({
   const [arProposalNonce, setArProposalNonce] = useState<string>('');
   const [arMerchant, setArMerchant] = useState<Merchant | null>(null);
   const [arProposal, setArProposal] = useState<RouteProposal | null>(null);
+  const [arLookedUpId, setArLookedUpId] = useState<string>('');
   const [arLoading, setArLoading] = useState<boolean>(false);
   const [arSubmitting, setArSubmitting] = useState<boolean>(false);
 
@@ -133,6 +143,7 @@ export function IssuerPage({
       ]);
       setArMerchant(merchant);
       setArProposal(proposal);
+      setArLookedUpId(id);
       if (proposal) {
         setArProposalNonce(proposal.proposalNonce);
       }
@@ -268,7 +279,7 @@ export function IssuerPage({
             <button
               type="button"
               onClick={onConnectWallet}
-              className="rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 font-semibold text-sky-100 hover:bg-sky-500/30"
+              className="rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 font-semibold text-sky-100 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400"
             >
               Connect Issuer Wallet
             </button>
@@ -300,6 +311,7 @@ export function IssuerPage({
       {successNotice && (
         <div
           role="status"
+          aria-live="polite"
           className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4 text-xs text-emerald-100"
         >
           <p className="font-semibold text-emerald-200">{successNotice.message}</p>
@@ -328,11 +340,15 @@ export function IssuerPage({
         <form onSubmit={(e) => void handleProposeMerchant(e)} className="mt-4 space-y-3">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={pmMerchantIdInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Merchant ID (64-char hex)
               </label>
               <div className="flex gap-2">
                 <input
+                  id={pmMerchantIdInputId}
                   type="text"
                   required
                   value={pmMerchantId}
@@ -343,7 +359,7 @@ export function IssuerPage({
                 <button
                   type="button"
                   onClick={() => setPmMerchantId(randomHex32())}
-                  className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs text-slate-200 hover:border-slate-500"
+                  className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs text-slate-200 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400"
                 >
                   Random
                 </button>
@@ -351,11 +367,15 @@ export function IssuerPage({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={pmIdentityDigestInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Identity Digest (64-char hex)
               </label>
               <div className="flex gap-2">
                 <input
+                  id={pmIdentityDigestInputId}
                   type="text"
                   required
                   value={pmIdentityDigest}
@@ -366,7 +386,7 @@ export function IssuerPage({
                 <button
                   type="button"
                   onClick={() => setPmIdentityDigest(randomHex32())}
-                  className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs text-slate-200 hover:border-slate-500"
+                  className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs text-slate-200 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400"
                 >
                   Random
                 </button>
@@ -374,10 +394,14 @@ export function IssuerPage({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={pmAdminInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Supplier Admin Address (G…)
               </label>
               <input
+                id={pmAdminInputId}
                 type="text"
                 required
                 value={pmAdmin}
@@ -388,10 +412,14 @@ export function IssuerPage({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={pmRecipientInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Initial Receiving Address (G…)
               </label>
               <input
+                id={pmRecipientInputId}
                 type="text"
                 required
                 value={pmRecipient}
@@ -405,7 +433,7 @@ export function IssuerPage({
           <button
             type="submit"
             disabled={pmSubmitting || !canSignAsIssuer}
-            className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {pmSubmitting ? 'Submitting propose_merchant…' : 'Propose Merchant'}
           </button>
@@ -422,7 +450,11 @@ export function IssuerPage({
 
         <form onSubmit={(e) => void handleApproveRoute(e)} className="mt-4 space-y-3">
           <div className="flex flex-col gap-2 sm:flex-row">
+            <label htmlFor={arMerchantIdInputId} className="sr-only">
+              Merchant ID (64-char hex)
+            </label>
             <input
+              id={arMerchantIdInputId}
               type="text"
               required
               value={arMerchantId}
@@ -434,7 +466,7 @@ export function IssuerPage({
               type="button"
               onClick={() => void handleLookupProposal()}
               disabled={arLoading || !arMerchantId.trim()}
-              className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+              className="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
             >
               {arLoading ? 'Loading…' : 'Inspect Pending Route'}
             </button>
@@ -465,14 +497,23 @@ export function IssuerPage({
             </div>
           ) : arMerchant ? (
             <p className="text-xs text-slate-400">No pending RouteProposal on-chain for this merchant.</p>
+          ) : arLookedUpId && !arLoading ? (
+            <p className="text-xs text-slate-400">
+              No merchant found on Stellar Testnet for{' '}
+              <code className="break-all font-mono text-slate-300">{arLookedUpId}</code>.
+            </p>
           ) : null}
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="flex-1">
-              <label className="mb-1 block text-xs font-medium text-slate-200">
+              <label
+                htmlFor={arProposalNonceInputId}
+                className="mb-1 block text-xs font-medium text-slate-200"
+              >
                 Proposal Nonce (u64)
               </label>
               <input
+                id={arProposalNonceInputId}
                 type="text"
                 required
                 value={arProposalNonce}
@@ -485,7 +526,7 @@ export function IssuerPage({
             <button
               type="submit"
               disabled={arSubmitting || !canSignAsIssuer}
-              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {arSubmitting ? 'Approving…' : 'Approve Route'}
             </button>
@@ -504,10 +545,14 @@ export function IssuerPage({
 
         <form onSubmit={(e) => void handleRevokeMerchant(e)} className="mt-4 space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-200">
+            <label
+              htmlFor={rmMerchantIdInputId}
+              className="mb-1 block text-xs font-medium text-slate-200"
+            >
               Merchant ID (64-char hex)
             </label>
             <input
+              id={rmMerchantIdInputId}
               type="text"
               required
               value={rmMerchantId}
@@ -517,12 +562,13 @@ export function IssuerPage({
             />
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-200">
+          <label htmlFor={rmConfirmedInputId} className="flex items-center gap-2 text-xs text-slate-200">
             <input
+              id={rmConfirmedInputId}
               type="checkbox"
               checked={rmConfirmed}
               onChange={(e) => setRmConfirmed(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-600 bg-slate-950 text-rose-500"
+              className="h-4 w-4 rounded border-slate-600 bg-slate-950 text-rose-500 focus:ring-2 focus:ring-rose-400"
             />
             I understand that revoking this merchant is permanent on Stellar Testnet.
           </label>
@@ -530,7 +576,7 @@ export function IssuerPage({
           <button
             type="submit"
             disabled={rmSubmitting || !rmConfirmed || !canSignAsIssuer}
-            className="rounded-lg border border-rose-400/50 bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-rose-400/50 bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {rmSubmitting ? 'Revoking…' : 'Revoke Merchant'}
           </button>

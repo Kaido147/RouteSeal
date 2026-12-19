@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { DEFAULT_ASSET_DECIMALS, formatAtomicToDecimal } from '../lib/amount/index.ts';
@@ -27,6 +27,23 @@ export interface PayRequestPageProps {
   onNavigate: (path: string) => void;
 }
 
+function decodeInitialState(initialFragment: string): {
+  payload: PaymentRequestPayload | null;
+  decodeError: RouteSealUiError | null;
+} {
+  const rawHash =
+    initialFragment ||
+    (typeof window !== 'undefined' ? window.location.hash : '');
+  if (!rawHash || rawHash.trim().length === 0) {
+    return { payload: null, decodeError: null };
+  }
+  try {
+    return { payload: decodePaymentRequestFragment(rawHash), decodeError: null };
+  } catch (err) {
+    return { payload: null, decodeError: mapRouteSealError(err) };
+  }
+}
+
 export function PayRequestPage({
   requestId,
   initialFragment = '',
@@ -41,9 +58,16 @@ export function PayRequestPage({
     [appConfig, walletAdapter],
   );
 
-  const [payload, setPayload] = useState<PaymentRequestPayload | null>(null);
+  const initialDecoded = useMemo(
+    () => decodeInitialState(initialFragment),
+    [initialFragment],
+  );
+
+  const [payload, setPayload] = useState<PaymentRequestPayload | null>(initialDecoded.payload);
   const [fallbackInput, setFallbackInput] = useState<string>('');
-  const [decodeError, setDecodeError] = useState<RouteSealUiError | null>(null);
+  const [decodeError, setDecodeError] = useState<RouteSealUiError | null>(
+    initialDecoded.decodeError,
+  );
 
   const [loadingChain, setLoadingChain] = useState<boolean>(false);
   const [chainError, setChainError] = useState<RouteSealUiError | null>(null);
@@ -57,12 +81,16 @@ export function PayRequestPage({
 
   const [creating, setCreating] = useState<boolean>(false);
   const [createError, setCreateError] = useState<RouteSealUiError | null>(null);
+  const fallbackInputId = useId();
 
   const verifyPayloadOnChain = useCallback(
     async (decoded: PaymentRequestPayload) => {
       setLoadingChain(true);
       setChainError(null);
       setCreateError(null);
+      setMerchant(null);
+      setContractConfig(null);
+      setCommitments(null);
       try {
         const [m, cfg, decimals] = await Promise.all([
           client.getMerchant(decoded.merchantId),
@@ -109,6 +137,11 @@ export function PayRequestPage({
     if (!rawHash || rawHash.trim().length === 0) {
       setPayload(null);
       setDecodeError(null);
+      setMerchant(null);
+      setContractConfig(null);
+      setCommitments(null);
+      setChainError(null);
+      setCreateError(null);
       return;
     }
 
@@ -156,6 +189,9 @@ export function PayRequestPage({
   const isBuyerMismatch =
     Boolean(walletSession && payload) && walletSession?.address !== payload?.buyer;
 
+  const isExpired =
+    Boolean(payload) && (payload?.expiresAt ?? 0) <= Math.floor(Date.now() / 1000);
+
   const canCreateMandate =
     Boolean(
       walletSession &&
@@ -165,7 +201,8 @@ export function PayRequestPage({
         !isMerchantRevoked &&
         !recipientTampered &&
         !isAssetMismatch &&
-        !isBuyerMismatch,
+        !isBuyerMismatch &&
+        !isExpired,
     ) && !creating;
 
   const handleCreateMandate = async () => {
@@ -230,7 +267,11 @@ export function PayRequestPage({
           supplier, or paste the fragment URL / JSON payload below.
         </p>
         <form onSubmit={handleFallbackDecode} className="mt-3 space-y-2">
+          <label htmlFor={fallbackInputId} className="sr-only">
+            Payment request link or JSON payload
+          </label>
           <textarea
+            id={fallbackInputId}
             rows={3}
             value={fallbackInput}
             onChange={(e) => setFallbackInput(e.target.value)}
@@ -240,7 +281,7 @@ export function PayRequestPage({
           <button
             type="submit"
             disabled={!fallbackInput.trim()}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-100 hover:border-slate-500 disabled:opacity-50"
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-slate-100 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
           >
             Decode &amp; Verify On-Chain
           </button>
@@ -251,7 +292,11 @@ export function PayRequestPage({
       {payload && (
         <div className="space-y-5">
           {loadingChain && (
-            <div className="rounded-xl border border-sky-500/30 bg-sky-950/25 p-4 text-xs text-sky-200">
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-sky-500/30 bg-sky-950/25 p-4 text-xs text-sky-200"
+            >
               Querying Stellar Testnet contract storage for live merchant route &amp; config…
             </div>
           )}
@@ -291,7 +336,17 @@ export function PayRequestPage({
               className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-4 text-xs text-rose-100"
             >
               <strong>Merchant Not Found On-Chain:</strong> No active merchant exists for{' '}
-              <code className="font-mono">{payload.merchantId}</code>.
+              <code className="break-all font-mono">{payload.merchantId}</code>.
+            </div>
+          )}
+
+          {isExpired && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-4 text-xs text-rose-100"
+            >
+              <strong>Payment Request Expired:</strong> The request’s expiry timestamp has already
+              passed. Ask the supplier for a fresh payment request.
             </div>
           )}
 
@@ -311,8 +366,8 @@ export function PayRequestPage({
               className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-4 text-xs text-rose-100"
             >
               <strong>Unsupported Asset:</strong> Request asset{' '}
-              <code className="font-mono">{payload.assetContractId}</code> does not match on-chain{' '}
-              <code className="font-mono">{contractConfig?.allowedAsset}</code>.
+              <code className="break-all font-mono">{payload.assetContractId}</code> does not match
+              on-chain <code className="break-all font-mono">{contractConfig?.allowedAsset}</code>.
             </div>
           )}
 
@@ -422,8 +477,9 @@ export function PayRequestPage({
                   className="rounded-lg border border-amber-500/45 bg-amber-950/35 px-3.5 py-2.5 text-xs text-amber-100"
                 >
                   <strong>Buyer Wallet Mismatch:</strong> Connected wallet (
-                  <code className="font-mono">{walletSession.address}</code>) does not match
-                  request buyer (<code className="font-mono">{payload.buyer}</code>).
+                  <code className="break-all font-mono">{walletSession.address}</code>) does not
+                  match request buyer (<code className="break-all font-mono">{payload.buyer}</code>
+                  ).
                 </div>
               )}
 
@@ -432,7 +488,7 @@ export function PayRequestPage({
                   <button
                     type="button"
                     onClick={onConnectWallet}
-                    className="rounded-lg bg-sky-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                    className="rounded-lg bg-sky-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
                   >
                     Connect Buyer Wallet to Approve Terms
                   </button>
@@ -441,7 +497,7 @@ export function PayRequestPage({
                     type="button"
                     onClick={() => void handleCreateMandate()}
                     disabled={!canCreateMandate}
-                    className="rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {creating ? 'Creating Mandate…' : 'Approve Terms (Create Mandate)'}
                   </button>

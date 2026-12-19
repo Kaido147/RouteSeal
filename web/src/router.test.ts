@@ -216,3 +216,139 @@ describe('RouteSeal SSR / Component Render Smoke Tests', () => {
     expect(mandateHtml).toContain('Mandate Settlement &amp; Lifecycle');
   });
 });
+
+describe('WS-6A Regression Tests: Disclosures, A11y, Routes, and Expiry Guard', () => {
+  it('renders mandatory PRD §6.4 / SG-06 disclosures and single banner landmark on every P0 route + 404', () => {
+    const routes = [
+      '/',
+      '/issuer',
+      '/supplier',
+      '/pay',
+      '/pay/demo',
+      '/mandates',
+      `/mandates/${DEMO_VERIFIED_MANDATE_ID}`,
+      '/verify',
+      `/verify/${DEMO_VERIFIED_MANDATE_ID}`,
+      '/unknown-route-404',
+    ];
+
+    for (const path of routes) {
+      const html = renderToStaticMarkup(createElement(App, { initialPath: path }));
+      expect(html).toContain('Stellar Testnet');
+      expect(html).toContain('Demo issuer attested');
+      expect(html).toContain('No funds reserved');
+      expect(html).toContain('RSDEMO (Demo Token — Not USDC)');
+      expect(html).toContain('<header');
+      expect(html).toContain('<nav');
+      expect(html).toContain('<main');
+      expect(html).toContain('aria-label="Network and non-custodial disclosures"');
+    }
+
+    const notFoundHtml = renderToStaticMarkup(
+      createElement(App, { initialPath: '/unknown-route-404' }),
+    );
+    expect(notFoundHtml).toContain('Page Not Found');
+    expect(notFoundHtml).toContain('/unknown-route-404');
+    expect(notFoundHtml).toContain('Return to Overview');
+  });
+
+  it('sets aria-current="page" on active navigation links', () => {
+    const issuerHtml = renderToStaticMarkup(createElement(App, { initialPath: '/issuer' }));
+    expect(issuerHtml).toContain('href="/issuer" aria-current="page"');
+
+    const supplierHtml = renderToStaticMarkup(createElement(App, { initialPath: '/supplier' }));
+    expect(supplierHtml).toContain('href="/supplier" aria-current="page"');
+  });
+
+  it('associates every form label with its input via htmlFor/id across console pages', () => {
+    const assertLabelsMatchInputs = (html: string) => {
+      const forMatches = [...html.matchAll(/<label[^>]*\bfor="([^"]+)"/g)].map((m) => m[1]);
+      expect(forMatches.length).toBeGreaterThan(0);
+      for (const id of forMatches) {
+        expect(html).toContain(`id="${id}"`);
+      }
+    };
+
+    assertLabelsMatchInputs(
+      renderToStaticMarkup(
+        createElement(IssuerPage, {
+          walletSession: null,
+          walletAdapter: null,
+          onConnectWallet: vi.fn(),
+        }),
+      ),
+    );
+
+    assertLabelsMatchInputs(
+      renderToStaticMarkup(
+        createElement(SupplierPage, {
+          walletSession: null,
+          walletAdapter: null,
+          onConnectWallet: vi.fn(),
+          onNavigate: vi.fn(),
+        }),
+      ),
+    );
+
+    assertLabelsMatchInputs(
+      renderToStaticMarkup(
+        createElement(PayRequestPage, {
+          requestId: 'req-a11y',
+          initialFragment: '',
+          walletSession: null,
+          walletAdapter: null,
+          onConnectWallet: vi.fn(),
+          onNavigate: vi.fn(),
+        }),
+      ),
+    );
+
+    assertLabelsMatchInputs(
+      renderToStaticMarkup(
+        createElement(MandatePage, {
+          mandateId: DEMO_VERIFIED_MANDATE_ID,
+          walletSession: null,
+          walletAdapter: null,
+          onConnectWallet: vi.fn(),
+          onNavigate: vi.fn(),
+        }),
+      ),
+    );
+  });
+
+  it('displays an expiry alert on PayRequestPage when payment request expiresAt is in the past', () => {
+    const expiredFragment = `#p=${encodePaymentRequestFragment({
+      schema: PAYMENT_REQUEST_SCHEMA,
+      merchantId: TEST_MERCHANT_ID,
+      supplierInvoiceId: 'INV-2026-EXPIRED',
+      buyer: TEST_G_BUYER,
+      claimedRecipient: TEST_G_RECIPIENT,
+      claimedRouteVersion: 1,
+      assetContractId: TEST_CONTRACT,
+      amountAtomic: '10000000',
+      expiresAt: 1700000000,
+    })}`;
+
+    const html = renderToStaticMarkup(
+      createElement(PayRequestPage, {
+        requestId: 'req-expired',
+        initialFragment: expiredFragment,
+        walletSession: null,
+        walletAdapter: null,
+        onConnectWallet: vi.fn(),
+        onNavigate: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain('Payment Request Expired');
+    expect(html).toContain('role="alert"');
+  });
+
+  it('parses /pay and /mandates without IDs and preserves URL-encoded segments', () => {
+    expect(parseRoute('/pay')).toEqual({ name: 'pay', requestId: '', fragment: '' });
+    expect(parseRoute('/mandates/abc%20123')).toEqual({
+      name: 'mandates',
+      mandateId: 'abc 123',
+    });
+  });
+});
