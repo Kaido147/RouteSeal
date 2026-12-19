@@ -1,18 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Layout } from './components/Layout.tsx';
 import { mapRouteSealError } from './lib/errors/index.ts';
-import {
-  getCurrentLocationUrl,
-  navigateToPath,
-  parseRoute,
-  type AppRoute,
-} from './lib/router.ts';
+import { getCurrentLocationUrl, navigateToPath, parseRoute, type AppRoute } from './lib/router.ts';
 import type { RouteSealUiError } from './lib/types.ts';
-import {
-  createWalletAdapter,
-  type WalletAdapter,
-  type WalletSession,
-} from './lib/wallet/index.ts';
+import { createWalletAdapter, type WalletAdapter, type WalletSession } from './lib/wallet/index.ts';
 import { HomePage } from './pages/HomePage.tsx';
 import { IssuerPage } from './pages/IssuerPage.tsx';
 import { MandatePage } from './pages/MandatePage.tsx';
@@ -53,6 +44,19 @@ export function App({ initialPath }: AppProps) {
     };
   }, []);
 
+  useEffect(() => {
+    document.title =
+      {
+        home: 'Overview',
+        supplier: 'Supplier',
+        issuer: 'Issuer',
+        pay: 'Review request',
+        mandates: 'Mandate',
+        verify: 'Verify proof',
+        'not-found': 'Page not found',
+      }[route.name] + ' · RouteSeal';
+    document.getElementById('main')?.focus({ preventScroll: true });
+  }, [route]);
   const handleNavigate = useCallback((path: string) => {
     const nextRoute = navigateToPath(path);
     setRoute(nextRoute);
@@ -62,7 +66,8 @@ export function App({ initialPath }: AppProps) {
   }, []);
 
   const handleConnectWallet = useCallback(async () => {
-    if (!walletAdapter) return;
+    if (!walletAdapter || isConnectingWallet) return;
+    setWalletSession(null);
     setWalletError(null);
     setIsConnectingWallet(true);
     try {
@@ -73,7 +78,7 @@ export function App({ initialPath }: AppProps) {
     } finally {
       setIsConnectingWallet(false);
     }
-  }, [walletAdapter]);
+  }, [walletAdapter, isConnectingWallet]);
 
   const handleDisconnectWallet = useCallback(async () => {
     if (!walletAdapter) return;
@@ -139,17 +144,13 @@ export function App({ initialPath }: AppProps) {
         );
       case 'not-found':
         return (
-          <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-6 text-center space-y-3">
-            <h1 className="text-xl font-semibold text-white">Page Not Found</h1>
-            <p className="text-sm text-slate-300">
+          <section className="card space-y-3 text-center">
+            <h1>Page Not Found</h1>
+            <p className="text-sm text-secondary">
               No RouteSeal route matches{' '}
               <code className="break-all font-mono">{route.pathname}</code>.
             </p>
-            <button
-              type="button"
-              onClick={() => handleNavigate('/')}
-              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400"
-            >
+            <button type="button" onClick={() => handleNavigate('/')} className="btn">
               Return to Overview
             </button>
           </section>
@@ -168,7 +169,7 @@ export function App({ initialPath }: AppProps) {
       onDisconnectWallet={() => void handleDisconnectWallet()}
       onDismissWalletError={() => setWalletError(null)}
     >
-      {renderPage()}
+      <div key={JSON.stringify(route)}>{renderPage()}</div>
     </Layout>
   );
 }

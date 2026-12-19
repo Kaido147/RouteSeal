@@ -96,7 +96,7 @@ describe('RouteSeal SSR / Component Render Smoke Tests', () => {
 
     expect(html).toContain('Stellar Testnet');
     expect(html).toContain('Demo issuer attested');
-    expect(html).toContain('No funds reserved / Non-custodial');
+    expect(html).toContain('No funds reserved / Zero Escrow');
     expect(html).toContain('RSDEMO (Demo Token — Not USDC)');
     expect(html).toContain(WALLET_CONNECT_LABEL);
     expect(html).toContain('Role Signer Mismatch');
