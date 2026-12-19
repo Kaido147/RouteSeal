@@ -56,7 +56,7 @@ export function Layout({
     <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
       {/* Mandatory Persistent Top Disclosure Banner (PRD §6.4 & SG-06) */}
       <div
-        role="banner"
+        aria-label="Network and non-custodial disclosures"
         className="border-b border-amber-500/35 bg-amber-500/10 px-4 py-2 text-center text-xs font-medium text-amber-200"
       >
         <span className="font-semibold">Stellar Testnet</span> · Demo issuer attested (not legal

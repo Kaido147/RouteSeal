@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { StatusBadge } from '../components/StatusBadge.tsx';
 import { DEFAULT_ASSET_DECIMALS, formatAtomicToDecimal } from '../lib/amount/index.ts';
@@ -86,6 +86,9 @@ export function MandatePage({
   const [tamperedAddress, setTamperedAddress] = useState<string>('');
   const [testingTampered, setTestingTampered] = useState<boolean>(false);
   const [tamperedError, setTamperedError] = useState<RouteSealUiError | null>(null);
+
+  const lookupInputId = useId();
+  const tamperedAddressInputId = useId();
 
   const loadMandateState = useCallback(
     async (targetId: string) => {
@@ -259,12 +262,12 @@ export function MandatePage({
         </div>
 
         {mandateId && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => void loadMandateState(mandateId)}
               disabled={loading}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
             >
               {loading ? 'Refreshing…' : 'Refresh State'}
             </button>
@@ -275,7 +278,7 @@ export function MandatePage({
                   `/verify/${encodeURIComponent(mandateId)}${txNotice ? `?tx=${encodeURIComponent(txNotice.txHash)}` : ''}`,
                 )
               }
-              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25"
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 focus:outline-none focus:ring-2 focus:ring-emerald-400"
             >
               Open in Proof Verifier →
             </button>
@@ -286,7 +289,11 @@ export function MandatePage({
       {/* Mandate Lookup Form */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
         <form onSubmit={handleLookupSubmit} className="flex flex-col gap-2 sm:flex-row">
+          <label htmlFor={lookupInputId} className="sr-only">
+            Mandate ID (64-char hex)
+          </label>
           <input
+            id={lookupInputId}
             type="text"
             value={lookupInput}
             onChange={(e) => setLookupInput(e.target.value)}
@@ -296,7 +303,7 @@ export function MandatePage({
           <button
             type="submit"
             disabled={!lookupInput.trim()}
-            className="shrink-0 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+            className="shrink-0 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:opacity-50"
           >
             Load Mandate
           </button>
@@ -308,6 +315,7 @@ export function MandatePage({
       {txNotice && (
         <div
           role="status"
+          aria-live="polite"
           className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4 text-xs text-emerald-100"
         >
           <p className="font-semibold text-emerald-200">{txNotice.message}</p>
@@ -327,7 +335,8 @@ export function MandatePage({
 
       {!loading && mandateId && !mandate && !error && (
         <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-5 text-sm text-slate-300">
-          No mandate found on Stellar Testnet for <code className="font-mono">{mandateId}</code>.
+          No mandate found on Stellar Testnet for{' '}
+          <code className="break-all font-mono">{mandateId}</code>.
         </div>
       )}
 
@@ -352,7 +361,7 @@ export function MandatePage({
                       `/verify/${encodeURIComponent(mandate.mandateId)}${txNotice ? `?tx=${encodeURIComponent(txNotice.txHash)}` : ''}`,
                     )
                   }
-                  className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30"
+                  className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30 focus:outline-none focus:ring-2 focus:ring-emerald-400"
                 >
                   View Verified Settlement Proof →
                 </button>
@@ -458,8 +467,8 @@ export function MandatePage({
                 className="rounded-lg border border-amber-500/40 bg-amber-950/35 px-3.5 py-2.5 text-xs text-amber-100"
               >
                 <strong>Buyer Signer Guard:</strong> Connected wallet (
-                <code className="font-mono">{walletSession.address}</code>) is not the mandate
-                buyer (<code className="font-mono">{mandate.buyer}</code>).
+                <code className="break-all font-mono">{walletSession.address}</code>) is not the
+                mandate buyer (<code className="break-all font-mono">{mandate.buyer}</code>).
               </div>
             )}
 
@@ -469,7 +478,7 @@ export function MandatePage({
                   type="button"
                   onClick={() => void handleSettle()}
                   disabled={settling || (Boolean(walletSession) && !isBuyerMatch)}
-                  className="rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg bg-emerald-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {!walletSession
                     ? 'Connect Buyer Wallet to Pay Now'
@@ -486,7 +495,7 @@ export function MandatePage({
                   type="button"
                   onClick={() => void handleCancel()}
                   disabled={cancelling || (Boolean(walletSession) && !isBuyerMatch)}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-100 hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-100 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {cancelling ? 'Cancelling…' : 'Cancel Mandate'}
                 </button>
@@ -497,7 +506,7 @@ export function MandatePage({
                   type="button"
                   onClick={() => void handleExpire()}
                   disabled={expiring}
-                  className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                  className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-4 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-50"
                 >
                   {expiring ? 'Expiring…' : 'Expire Mandate'}
                 </button>
@@ -533,7 +542,11 @@ export function MandatePage({
                 zero tokens move.
               </p>
               <form onSubmit={(e) => void handleTamperedTest(e)} className="mt-3 flex flex-col gap-2 sm:flex-row">
+                <label htmlFor={tamperedAddressInputId} className="sr-only">
+                  Alternate attacker address (G...)
+                </label>
                 <input
+                  id={tamperedAddressInputId}
                   type="text"
                   required
                   value={tamperedAddress}
@@ -544,7 +557,7 @@ export function MandatePage({
                 <button
                   type="submit"
                   disabled={testingTampered || !tamperedAddress.trim()}
-                  className="shrink-0 rounded-lg border border-rose-400/50 bg-rose-600 px-3.5 py-2 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+                  className="shrink-0 rounded-lg border border-rose-400/50 bg-rose-600 px-3.5 py-2 font-semibold text-white hover:bg-rose-500 focus:outline-none focus:ring-2 focus:ring-rose-400 disabled:opacity-50"
                 >
                   {testingTampered ? 'Testing…' : 'Test Tampered Recipient'}
                 </button>
