@@ -5,6 +5,7 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL?.trim() || '';
+const TEST_ADMIN_DATABASE_URL = process.env.TEST_ADMIN_DATABASE_URL?.trim() || '';
 
 if (!TEST_DATABASE_URL) {
   console.warn(
@@ -28,55 +29,90 @@ const DIGEST_HEX = '91324e6d2c11d27abc0234d084f9422c75c814519bb642410d634c4497ca
 describe.skipIf(!TEST_DATABASE_URL)(
   'PostgreSQL NOBYPASSRLS + FORCE RLS negative-tenant isolation (live DB)',
   () => {
-    let client: Client;
+    let adminClient: Client;
+    let appClient: Client;
+    const useSeparateAppClient = Boolean(TEST_ADMIN_DATABASE_URL);
     const tenantA = `rls_tenant_a_${Date.now()}`;
     const tenantB = `rls_tenant_b_${Date.now()}`;
     const draftReqId = `rls_draft_req_${Date.now()}_00000001`;
     const sentReqId = `rls_sent_req_${Date.now()}_00000002`;
 
+    async function beginAsAppRole(userId: string) {
+      await appClient.query('BEGIN');
+      if (!useSeparateAppClient) {
+        await appClient.query('SET LOCAL ROLE routeseal_app');
+      }
+      await appClient.query(`SELECT set_config('app.current_user_id', $1, true)`, [userId]);
+    }
+
     beforeAll(async () => {
-      client = new Client({ connectionString: TEST_DATABASE_URL });
-      await client.connect();
+      adminClient = new Client({
+        connectionString: useSeparateAppClient ? TEST_ADMIN_DATABASE_URL : TEST_DATABASE_URL,
+      });
+      await adminClient.connect();
 
       const sql0001 = readFileSync(migration0001Path, 'utf8');
       const sql0002 = readFileSync(migration0002Path, 'utf8');
-      await client.query(sql0001);
-      await client.query(sql0002);
-    });
+      await adminClient.query(sql0001);
+      await adminClient.query(sql0002);
+
+      if (useSeparateAppClient) {
+        appClient = new Client({ connectionString: TEST_DATABASE_URL });
+        await appClient.connect();
+        const who = await appClient.query<{ current_user: string }>('SELECT current_user');
+        expect(who.rows[0].current_user).toBe('routeseal_app');
+      } else {
+        appClient = adminClient;
+        // PostgreSQL 16+ non-superuser CREATEROLE roles (e.g. Neon neondb_owner) need explicit SET membership
+        await adminClient.query(`
+          DO $$
+          BEGIN
+            IF current_user <> 'routeseal_app'
+               AND NOT pg_has_role(current_user, 'routeseal_app', 'SET') THEN
+              EXECUTE format('GRANT routeseal_app TO %I', current_user);
+            END IF;
+          END
+          $$;
+        `);
+      }
+    }, 30_000);
 
     afterAll(async () => {
-      if (!client) return;
+      if (useSeparateAppClient && appClient) {
+        await appClient.end().catch(() => {});
+      }
+      if (!adminClient) return;
       try {
-        await client.query('DELETE FROM tx_submissions WHERE owner_user_id IN ($1, $2)', [
+        await adminClient.query('DELETE FROM tx_submissions WHERE owner_user_id IN ($1, $2)', [
           tenantA,
           tenantB,
         ]);
-        await client.query('DELETE FROM invoices WHERE owner_user_id IN ($1, $2)', [
+        await adminClient.query('DELETE FROM invoices WHERE owner_user_id IN ($1, $2)', [
           tenantA,
           tenantB,
         ]);
-        await client.query('DELETE FROM contacts WHERE owner_user_id IN ($1, $2)', [
+        await adminClient.query('DELETE FROM contacts WHERE owner_user_id IN ($1, $2)', [
           tenantA,
           tenantB,
         ]);
-        await client.query('DELETE FROM business_profiles WHERE owner_user_id IN ($1, $2)', [
+        await adminClient.query('DELETE FROM business_profiles WHERE owner_user_id IN ($1, $2)', [
           tenantA,
           tenantB,
         ]);
       } finally {
-        await client.end();
+        await adminClient.end();
       }
     });
 
     it('verifies routeseal_app has NOBYPASSRLS and all 4 tenant tables enforce FORCE ROW LEVEL SECURITY', async () => {
-      const roleRes = await client.query<{ rolbypassrls: boolean; rolsuper: boolean }>(
+      const roleRes = await adminClient.query<{ rolbypassrls: boolean; rolsuper: boolean }>(
         `SELECT rolbypassrls, rolsuper FROM pg_roles WHERE rolname = 'routeseal_app'`,
       );
       expect(roleRes.rows).toHaveLength(1);
       expect(roleRes.rows[0].rolbypassrls).toBe(false);
       expect(roleRes.rows[0].rolsuper).toBe(false);
 
-      const rlsRes = await client.query<{
+      const rlsRes = await adminClient.query<{
         relname: string;
         relrowsecurity: boolean;
         relforcerowsecurity: boolean;
@@ -95,23 +131,20 @@ describe.skipIf(!TEST_DATABASE_URL)(
 
     it('denies cross-tenant reads/writes and fails closed when app.current_user_id is unset under routeseal_app', async () => {
       // 1. Seed Tenant A rows as routeseal_app with app.current_user_id = tenantA
-      await client.query('BEGIN');
+      await beginAsAppRole(tenantA);
       try {
-        await client.query('SET LOCAL ROLE routeseal_app');
-        await client.query(`SELECT set_config('app.current_user_id', $1, true)`, [tenantA]);
-
-        await client.query(
+        await appClient.query(
           `INSERT INTO business_profiles (owner_user_id, business_name) VALUES ($1, $2)`,
           [tenantA, 'Tenant A Private Business'],
         );
 
-        await client.query(
+        await appClient.query(
           `INSERT INTO contacts (owner_user_id, kind, display_name, email, notes)
            VALUES ($1, 'buyer', 'Secret Buyer', 'secret@tenant-a.test', 'Private note')`,
           [tenantA],
         );
 
-        await client.query(
+        await appClient.query(
           `INSERT INTO invoices (
              owner_user_id, request_id, merchant_id_hex, supplier_business_name,
              supplier_invoice_id, normalized_invoice_id, invoice_key_hex, invoice_digest_hex,
@@ -123,74 +156,65 @@ describe.skipIf(!TEST_DATABASE_URL)(
           [tenantA, draftReqId, sentReqId, MERCHANT_HEX, KEY_HEX, DIGEST_HEX, BUYER_G, RECIPIENT_G, ASSET_C],
         );
 
-        await client.query('COMMIT');
+        await appClient.query('COMMIT');
       } catch (err) {
-        await client.query('ROLLBACK');
+        await appClient.query('ROLLBACK');
         throw err;
       }
 
       // 2. Unset app.current_user_id -> MUST fail closed (0 rows across tenant tables)
-      await client.query('BEGIN');
+      await beginAsAppRole('');
       try {
-        await client.query('SET LOCAL ROLE routeseal_app');
-        await client.query(`SELECT set_config('app.current_user_id', '', true)`);
-
-        const profiles = await client.query('SELECT * FROM business_profiles');
-        const contacts = await client.query('SELECT * FROM contacts');
-        const invoices = await client.query('SELECT * FROM invoices');
+        const profiles = await appClient.query('SELECT * FROM business_profiles');
+        const contacts = await appClient.query('SELECT * FROM contacts');
+        const invoices = await appClient.query('SELECT * FROM invoices');
         expect(profiles.rows).toHaveLength(0);
         expect(contacts.rows).toHaveLength(0);
         expect(invoices.rows).toHaveLength(0);
-        await client.query('COMMIT');
+        await appClient.query('COMMIT');
       } finally {
-        await client.query('ROLLBACK').catch(() => {});
+        await appClient.query('ROLLBACK').catch(() => {});
       }
 
       // 3. Tenant B cannot read, update, delete, or spoof-insert Tenant A rows
-      await client.query('BEGIN');
+      await beginAsAppRole(tenantB);
       try {
-        await client.query('SET LOCAL ROLE routeseal_app');
-        await client.query(`SELECT set_config('app.current_user_id', $1, true)`, [tenantB]);
-
-        const profilesB = await client.query('SELECT * FROM business_profiles');
-        const contactsB = await client.query('SELECT * FROM contacts');
-        const invoicesB = await client.query('SELECT * FROM invoices');
+        const profilesB = await appClient.query('SELECT * FROM business_profiles');
+        const contactsB = await appClient.query('SELECT * FROM contacts');
+        const invoicesB = await appClient.query('SELECT * FROM invoices');
         expect(profilesB.rows).toHaveLength(0);
         expect(contactsB.rows).toHaveLength(0);
         expect(invoicesB.rows).toHaveLength(0);
 
-        const updateAttempt = await client.query(
+        const updateAttempt = await appClient.query(
           `UPDATE invoices SET status = 'cancelled' WHERE request_id = $1 RETURNING id`,
           [sentReqId],
         );
         expect(updateAttempt.rows).toHaveLength(0);
 
         await expect(
-          client.query(
+          appClient.query(
             `INSERT INTO contacts (owner_user_id, kind, display_name) VALUES ($1, 'buyer', 'Spoof')`,
             [tenantA],
           ),
         ).rejects.toThrow();
 
-        await client.query('ROLLBACK');
+        await appClient.query('ROLLBACK');
       } catch (err) {
-        await client.query('ROLLBACK');
+        await appClient.query('ROLLBACK');
         throw err;
       }
 
       // 4. get_public_payment_request returns 0 rows for draft and exact 14 fields for sent
-      await client.query('BEGIN');
+      await beginAsAppRole('');
       try {
-        await client.query('SET LOCAL ROLE routeseal_app');
-        await client.query(`SELECT set_config('app.current_user_id', '', true)`);
-
-        const draftPublic = await client.query(
+        const draftPublic = await appClient.query(
           'SELECT * FROM get_public_payment_request($1)',
           [draftReqId],
         );
         expect(draftPublic.rows).toHaveLength(0);
 
-        const sentPublic = await client.query(
+        const sentPublic = await appClient.query(
           'SELECT * FROM get_public_payment_request($1)',
           [sentReqId],
         );
@@ -211,10 +235,10 @@ describe.skipIf(!TEST_DATABASE_URL)(
           'supplier_business_name',
           'supplier_invoice_id',
         ]);
-        await client.query('COMMIT');
+        await appClient.query('COMMIT');
       } finally {
-        await client.query('ROLLBACK').catch(() => {});
+        await appClient.query('ROLLBACK').catch(() => {});
       }
-    });
+    }, 30_000);
   },
 );

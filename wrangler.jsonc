@@ -11,14 +11,12 @@
   },
   // Non-secret runtime vars ONLY.
   // Secrets (`DATABASE_URL` with least-privilege `routeseal_app` NOBYPASSRLS role)
-  // MUST be configured via `wrangler secret put DATABASE_URL` and NEVER committed here.
+  // and deployment-specific `NEON_AUTH_*` values are configured via `wrangler secret put`
+  // so `wrangler deploy` never overwrites them with empty placeholders.
   "vars": {
     "STELLAR_NETWORK_PASSPHRASE": "Test SDF Network ; September 2015",
     "STELLAR_RPC_URL": "https://soroban-testnet.stellar.org",
     "ROUTESEAL_CONTRACT_ID": "CDSFQT7BTU75GMJ7RUDGCY4V76ITV42SFBDCX22HCFJ76Z74DA4I644T",
-    "ALLOWED_ASSET_CONTRACT_ID": "CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ",
-    "NEON_AUTH_BASE_URL": "",
-    "NEON_AUTH_JWKS_URL": "",
-    "NEON_AUTH_ISSUER": ""
+    "ALLOWED_ASSET_CONTRACT_ID": "CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ"
   }
 }
