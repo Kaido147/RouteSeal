@@ -10,35 +10,37 @@ This directory stores public, non-secret Stellar Testnet deployment metadata (`d
 
 ```json
 {
-  "network": "testnet",
-  "networkPassphrase": "Test SDF Network ; September 2015",
+  "schemaVersion": 1,
+  "contractId": "C...",
+  "wasmHash": "...",
+  "wasmBytes": 26294,
+  "assetCode": "RSDEMO",
+  "assetIssuer": "G...",
+  "assetContractId": "C...",
+  "assetDecimals": 7,
+  "protocolVersion": 30,
+  "rpcVersion": "...",
+  "sdkVersion": "17.5.0",
   "rpcUrl": "https://soroban-testnet.stellar.org",
   "horizonUrl": "https://horizon-testnet.stellar.org",
-  "protocolVersion": "1.0.0",
+  "networkPassphrase": "Test SDF Network ; September 2015",
   "deployedAt": "2026-12-19T00:00:00.000Z",
-  "asset": {
-    "code": "RSDEMO",
-    "label": "RSDEMO (Demo Token — Not USDC)",
-    "decimals": 7,
-    "issuerPublicKey": "G...",
-    "sacContractId": "C...",
-    "sacDeployTxHash": "..."
+  "deployedLedger": 6326851,
+  "deploymentSaltHex": "...",
+  "txHashes": {
+    "deploySac": "...",
+    "uploadWasm": "...",
+    "deployContract": "..."
   },
-  "contract": {
-    "contractId": "C...",
-    "wasmHash": "...",
-    "deployTxHash": "...",
-    "initTxHash": "..."
-  },
-  "roles": {
-    "issuerPublicKey": "G...",
-    "assetIssuerPublicKey": "G...",
-    "merchantAdminPublicKey": "G...",
-    "recipientV1PublicKey": "G...",
-    "recipientV2PublicKey": "G...",
-    "recipientNoTrustPublicKey": "G...",
-    "buyerPublicKey": "G...",
-    "attackerPublicKey": "G..."
+  "rolePublicKeys": {
+    "routeseal-issuer": "G...",
+    "routeseal-asset-issuer": "G...",
+    "routeseal-merchant-admin": "G...",
+    "routeseal-recipient-v1": "G...",
+    "routeseal-recipient-v2": "G...",
+    "routeseal-recipient-notrust": "G...",
+    "routeseal-buyer": "G...",
+    "routeseal-attacker": "G..."
   }
 }
 ```
@@ -47,16 +49,23 @@ This directory stores public, non-secret Stellar Testnet deployment metadata (`d
 
 | Field | Description |
 |---|---|
-| `network` / `networkPassphrase` | Always `"testnet"` and `"Test SDF Network ; September 2015"`. |
+| `schemaVersion` | Integer schema version of `deployments/testnet.json` (currently `1`). |
+| `contractId` | Deployed `routeseal` Soroban contract ID (`C...`). |
+| `wasmHash` | Uploaded Wasm SHA-256 hex hash on Testnet. |
+| `wasmBytes` | Size in bytes of the deployed contract Wasm binary. |
+| `assetCode` | Classic asset code (`"RSDEMO"` per `DEC-08`). |
+| `assetIssuer` | Public `G...` key of `routeseal-asset-issuer`. |
+| `assetContractId` | Deployed Stellar Asset Contract (`C...`) for `RSDEMO`. |
+| `assetDecimals` | Asset precision (`7` decimals per `DEC-08`). |
+| `protocolVersion` | Stellar protocol version reported by Testnet RPC at deployment time. |
+| `rpcVersion` | Stellar Testnet RPC version string at deployment time. |
+| `sdkVersion` | `@stellar/stellar-sdk` version used for deployment. |
 | `rpcUrl` / `horizonUrl` | Public Stellar Testnet RPC and Horizon endpoints used for deployment. |
-| `protocolVersion` | RouteSeal contract/protocol version string. |
+| `networkPassphrase` | Always `"Test SDF Network ; September 2015"`. |
 | `deployedAt` | ISO-8601 UTC timestamp of deployment. |
-| `asset.code` / `asset.label` / `asset.decimals` | Classic asset `RSDEMO` (`"RSDEMO (Demo Token — Not USDC)"`, `7` decimals per `DEC-08`). |
-| `asset.issuerPublicKey` | Public `G...` key of `routeseal-asset-issuer`. |
-| `asset.sacContractId` | Deployed Stellar Asset Contract (`C...`) for `RSDEMO`. |
-| `asset.sacDeployTxHash` | Transaction hash for `stellar contract asset deploy`. |
-| `contract.contractId` | Deployed `routeseal` Soroban contract ID (`C...`). |
-| `contract.wasmHash` | Uploaded Wasm SHA-256 hex hash on Testnet. |
-| `contract.deployTxHash` | Transaction hash for contract deployment. |
-| `contract.initTxHash` | Transaction hash for `__constructor` / `initialize` invocation. |
-| `roles.*PublicKey` | Public `G...` addresses of the disposable Testnet role accounts (zero secrets). |
+| `deployedLedger` | Ledger sequence number at deployment time. |
+| `deploymentSaltHex` | Hex-encoded salt used for deterministic contract deployment. |
+| `txHashes.deploySac` | Transaction hash for `RSDEMO` SAC deployment. |
+| `txHashes.uploadWasm` | Transaction hash for contract Wasm upload. |
+| `txHashes.deployContract` | Transaction hash for contract deployment and initialization. |
+| `rolePublicKeys` | Public `G...` addresses of the disposable Testnet role accounts (`routeseal-issuer`, `routeseal-asset-issuer`, `routeseal-merchant-admin`, `routeseal-recipient-v1`, `routeseal-recipient-v2`, `routeseal-recipient-notrust`, `routeseal-buyer`, `routeseal-attacker`; zero secrets). |

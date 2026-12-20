@@ -58,6 +58,7 @@ export function SupplierPage({
 
   // Accept merchant
   const [accepting, setAccepting] = useState<boolean>(false);
+  const [addingTrustline, setAddingTrustline] = useState<boolean>(false);
 
   // Propose route
   const [newRecipient, setNewRecipient] = useState<string>('');
@@ -84,7 +85,12 @@ export function SupplierPage({
     invoiceDigestHex: string;
   } | null>(null);
   const busy =
-    accepting || proposingRoute || generatingReq || checkingProposedTrustline || isLookingUp;
+    accepting ||
+    proposingRoute ||
+    generatingReq ||
+    checkingProposedTrustline ||
+    isLookingUp ||
+    addingTrustline;
   function resetLookup() {
     setMerchant(null);
     setPendingMerchant(null);
@@ -149,6 +155,33 @@ export function SupplierPage({
 
   const isMerchantAdminMatch =
     Boolean(walletSession && merchant) && walletSession?.address === merchant?.admin;
+
+  const isRecipientMatch =
+    Boolean(walletSession && merchant) && walletSession?.address === merchant?.activeRecipient;
+
+  const handleAddTrustline = async () => {
+    if (!walletSession) {
+      onConnectWallet();
+      return;
+    }
+    if (!merchant || !isRecipientMatch || busy) return;
+    setError(null);
+    setSuccessNotice(null);
+    setAddingTrustline(true);
+    try {
+      const res = await client.submitChangeTrust(walletSession.address);
+      setSuccessNotice({
+        message: `Added RSDEMO trustline for ${merchant.activeRecipient}.`,
+        txHash: res.txHash,
+      });
+      const tl = await client.checkTrustline(merchant.activeRecipient);
+      setRecipientTrustline(tl);
+    } catch (err) {
+      setError(mapRouteSealError(err, { method: 'change_trust' }));
+    } finally {
+      setAddingTrustline(false);
+    }
+  };
 
   const handleAcceptMerchant = async () => {
     if (!walletSession) {
@@ -325,7 +358,7 @@ export function SupplierPage({
       </Card>
       <ErrorAlert error={error} onDismiss={() => setError(null)} />
       <TransactionNotice notice={successNotice} />
-      {(accepting || proposingRoute) && (
+      {(accepting || proposingRoute || addingTrustline) && (
         <p role="status">Awaiting wallet and network confirmation…</p>
       )}
       {lookedUpId && !merchant && !pendingMerchant && (
@@ -374,7 +407,34 @@ export function SupplierPage({
           {isLookingUp ? (
             <p role="status">Checking trustline…</p>
           ) : (
-            <Trustline status={recipientTrustline} />
+            <>
+              <Trustline status={recipientTrustline} />
+              {recipientTrustline && !recipientTrustline.hasTrustline && (
+                <div className="space-y-3 pt-1">
+                  <WalletPanel
+                    role="receiving"
+                    account={walletSession?.address}
+                    required={merchant.activeRecipient}
+                    connect={onConnectWallet}
+                    busy={busy}
+                  />
+                  {!recipientTrustline.accountExists && (
+                    <p className="warning">
+                      This Testnet account is not funded yet. Fund it on Stellar Testnet before
+                      adding the RSDEMO trustline.
+                    </p>
+                  )}
+                  <Button
+                    type="button"
+                    disabled={busy || !isRecipientMatch || !recipientTrustline.accountExists}
+                    busy={addingTrustline}
+                    onClick={handleAddTrustline}
+                  >
+                    {addingTrustline ? 'Adding RSDEMO Trustline…' : 'Add RSDEMO Trustline'}
+                  </Button>
+                </div>
+              )}
+            </>
           )}
           {routeProposal && (
             <p className="warning">

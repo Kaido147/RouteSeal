@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "routeseal-testnet",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./web/dist",
+    "not_found_handling": "single-page-application"
+  }
+  // H1+ Worker API & non-secret runtime vars (uncomment when api/ is added):
+  // "main": "./api/src/worker.ts",
+  // "vars": {
+  //   "STELLAR_NETWORK_PASSPHRASE": "Test SDF Network ; September 2015",
+  //   "STELLAR_RPC_URL": "https://soroban-testnet.stellar.org",
+  //   "STELLAR_HORIZON_URL": "https://horizon-testnet.stellar.org",
+  //   "ROUTESEAL_CONTRACT_ID": "",
+  //   "ALLOWED_ASSET_CONTRACT_ID": "",
+  //   "NEON_AUTH_JWKS_URL": ""
+  // }
+  // Secrets (DATABASE_URL, etc.) MUST be configured via `wrangler secret put` and never committed here.
+}
