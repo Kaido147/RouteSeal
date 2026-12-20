@@ -1,4 +1,6 @@
+import type { MouseEvent } from 'react';
 import { explorerContractUrl, getAppConfig } from '../lib/config';
+import { WORKSPACE_ROUTE_PATHS } from '../lib/router.ts';
 import { Icon } from '../components/Icons';
 import { Card, Fact } from '../components/Card';
 import { AddressChip } from '../components/AddressChip';
@@ -12,6 +14,12 @@ const roles = [
   ['proof', 'Verifier', 'Check a settlement', '/verify'],
   ['shield', 'Demo issuer', 'Manage suppliers', '/issuer'],
 ] as const;
+
+export interface HomePageProps {
+  onNavigate: (path: string) => void;
+  isAuthenticated?: boolean;
+}
+
 function RouteIllustration() {
   return (
     <div className="relative isolate rounded-[2rem] bg-[radial-gradient(ellipse_at_60%_45%,#ffab75,#ffdec4_54%,#faf8f5_76%)] px-2 py-7 sm:p-9">
@@ -71,8 +79,20 @@ function RouteIllustration() {
     </div>
   );
 }
-export function HomePage({ onNavigate }: { onNavigate: (path: string) => void }) {
+
+export function HomePage({ onNavigate, isAuthenticated = false }: HomePageProps) {
   const config = getAppConfig();
+
+  const navigateAnchor = (e: MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    onNavigate(path);
+  };
+
+  const workspacePath = isAuthenticated
+    ? WORKSPACE_ROUTE_PATHS.dashboard
+    : WORKSPACE_ROUTE_PATHS.signup;
+
   return (
     <div className="space-y-12 md:space-y-16">
       <section className="grid items-center gap-8 lg:grid-cols-[1.12fr_1fr] lg:gap-12 lg:py-8">
@@ -89,10 +109,26 @@ export function HomePage({ onNavigate }: { onNavigate: (path: string) => void })
             independently confirm settlement on Stellar Testnet.
           </p>
           <div className="actions">
-            <a href={example} className="btn brand">
+            <button
+              type="button"
+              className="btn brand"
+              onClick={() => onNavigate(workspacePath)}
+            >
+              {isAuthenticated ? 'Open Business Workspace' : 'Sign up free (Testnet)'}{' '}
+              <Icon name="arrow" />
+            </button>
+            <a
+              href={example}
+              className="btn outline-btn"
+              onClick={(e) => navigateAnchor(e, example)}
+            >
               Inspect example proof <Icon name="arrow" />
             </a>
-            <button className="btn outline-btn" onClick={() => onNavigate('/supplier')}>
+            <button
+              type="button"
+              className="btn outline-btn"
+              onClick={() => onNavigate('/supplier')}
+            >
               Create payment request
             </button>
           </div>
@@ -101,13 +137,29 @@ export function HomePage({ onNavigate }: { onNavigate: (path: string) => void })
         <RouteIllustration />
       </section>
       <section className="space-y-5">
-        <h2 className="text-2xl">Choose your workspace</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-2xl">Choose your workspace</h2>
+          <button
+            type="button"
+            className="btn small outline-btn"
+            onClick={() =>
+              onNavigate(
+                isAuthenticated
+                  ? WORKSPACE_ROUTE_PATHS.dashboard
+                  : WORKSPACE_ROUTE_PATHS.login,
+              )
+            }
+          >
+            Open Business Workspace <Icon name="arrow" size={16} />
+          </button>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {roles.map(([icon, name, task, path]) => (
             <a
               href={path}
               key={name}
               className="card group text-ink transition-colors hover:border-brand hover:no-underline"
+              onClick={(e) => navigateAnchor(e, path)}
             >
               <div className="mb-6 flex justify-between text-brand">
                 <Icon name={icon} size={26} />
@@ -118,7 +170,11 @@ export function HomePage({ onNavigate }: { onNavigate: (path: string) => void })
             </a>
           ))}
         </div>
-        <a href="/mandates" className="inline-flex min-h-11 items-center gap-2 font-semibold">
+        <a
+          href="/mandates"
+          className="inline-flex min-h-11 items-center gap-2 font-semibold"
+          onClick={(e) => navigateAnchor(e, '/mandates')}
+        >
           Open an existing mandate <Icon name="arrow" />
         </a>
       </section>
@@ -139,7 +195,12 @@ export function HomePage({ onNavigate }: { onNavigate: (path: string) => void })
             <Fact
               key={label}
               label={
-                <a className="underline" href={explorerContractUrl(value, config.explorerBaseUrl)}>
+                <a
+                  className="underline"
+                  href={explorerContractUrl(value, config.explorerBaseUrl)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
                   {label}
                 </a>
               }

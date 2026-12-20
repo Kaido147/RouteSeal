@@ -5,7 +5,12 @@ import { Button } from './Button';
 import { AddressChip } from './AddressChip';
 import type { ReactNode } from 'react';
 import { explorerContractUrl, getAppConfig } from '../lib/config.ts';
-import { isNavSectionActive, type AppRoute, type NavSection } from '../lib/router.ts';
+import {
+  isNavSectionActive,
+  WORKSPACE_ROUTE_PATHS,
+  type ExtendedAppRoute,
+  type NavSection,
+} from '../lib/router.ts';
 import type { RouteSealUiError } from '../lib/types.ts';
 import type { WalletSession } from '../lib/wallet/index.ts';
 import { ErrorAlert } from './ErrorAlert.tsx';
@@ -16,8 +21,13 @@ export interface RoleMismatchWarning {
   connectedAddress: string;
 }
 
+export interface LayoutAuthUser {
+  email: string;
+  name?: string;
+}
+
 export interface LayoutProps {
-  currentRoute: AppRoute;
+  currentRoute: ExtendedAppRoute;
   onNavigate: (path: string) => void;
   walletSession: WalletSession | null;
   isConnectingWallet?: boolean;
@@ -26,17 +36,68 @@ export interface LayoutProps {
   onDisconnectWallet: () => void;
   onDismissWalletError?: () => void;
   roleWarning?: RoleMismatchWarning | null;
+  authUser?: LayoutAuthUser | null;
+  onSignOut?: () => void;
+  isLocalPreview?: boolean;
   children: ReactNode;
 }
 
-const NAV_ITEMS: ReadonlyArray<{ section: NavSection; label: string; href: string }> = [
+const PUBLIC_NAV_ITEMS: ReadonlyArray<{ section: NavSection; label: string; href: string }> = [
   { section: 'home', label: 'Overview', href: '/' },
-  { section: 'supplier', label: 'Supplier', href: '/supplier' },
   { section: 'pay', label: 'Review request', href: '/pay' },
-  { section: 'mandates', label: 'Open mandate', href: '/mandates' },
   { section: 'verify', label: 'Verify proof', href: '/verify' },
+  { section: 'supplier', label: 'Supplier', href: '/supplier' },
   { section: 'issuer', label: 'Issuer', href: '/issuer' },
 ];
+
+interface WorkspaceNavItem {
+  label: string;
+  href: string;
+  isActive: (route: ExtendedAppRoute) => boolean;
+}
+
+const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
+  {
+    label: 'Dashboard',
+    href: WORKSPACE_ROUTE_PATHS.dashboard,
+    isActive: (route) => route.name === 'app-dashboard',
+  },
+  {
+    label: 'Invoices',
+    href: WORKSPACE_ROUTE_PATHS.invoices,
+    isActive: (route) => route.name === 'app-invoices' || route.name === 'app-invoices-new',
+  },
+  {
+    label: 'Contacts',
+    href: WORKSPACE_ROUTE_PATHS.contacts,
+    isActive: (route) => route.name === 'app-contacts',
+  },
+  {
+    label: 'Payments',
+    href: WORKSPACE_ROUTE_PATHS.payments,
+    isActive: (route) => route.name === 'app-payments',
+  },
+  {
+    label: 'Settings',
+    href: WORKSPACE_ROUTE_PATHS.settings,
+    isActive: (route) => route.name === 'app-settings' || route.name === 'app-onboarding',
+  },
+  {
+    label: 'Verify proof',
+    href: '/verify',
+    isActive: (route) => route.name === 'verify',
+  },
+  {
+    label: 'Protocol Tools',
+    href: '/supplier',
+    isActive: (route) =>
+      route.name === 'supplier' ||
+      route.name === 'issuer' ||
+      route.name === 'pay' ||
+      route.name === 'mandates',
+  },
+];
+
 export function Layout({
   currentRoute,
   onNavigate,
@@ -47,6 +108,9 @@ export function Layout({
   onDisconnectWallet,
   onDismissWalletError,
   roleWarning = null,
+  authUser = null,
+  onSignOut,
+  isLocalPreview = false,
   children,
 }: LayoutProps) {
   const appConfig = getAppConfig();
@@ -54,6 +118,15 @@ export function Layout({
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const readOnly = currentRoute.name === 'verify';
+  const isSignedIn = Boolean(authUser);
+
+  const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    setOpen(false);
+    onNavigate(href);
+  };
+
   return (
     <div className="flex min-h-screen flex-col">
       <a
@@ -91,13 +164,9 @@ export function Layout({
       >
         <div className="wrap flex flex-wrap items-center justify-between gap-3 py-4">
           <a
-            href="/"
+            href={isSignedIn ? WORKSPACE_ROUTE_PATHS.dashboard : '/'}
             className="flex items-center gap-2 text-[1.375rem] font-bold tracking-tight text-ink hover:no-underline"
-            onClick={(e) => {
-              e.preventDefault();
-              setOpen(false);
-              onNavigate('/');
-            }}
+            onClick={(e) => handleLinkClick(e, isSignedIn ? WORKSPACE_ROUTE_PATHS.dashboard : '/')}
           >
             <BrandMark />
             RouteSeal
@@ -116,27 +185,40 @@ export function Layout({
             id="tasks"
             aria-label="Main navigation"
             className={
-              (open ? 'flex' : 'hidden') + ' w-full flex-col gap-1 xl:flex xl:w-auto xl:flex-row'
+              (open ? 'flex' : 'hidden') +
+              ' w-full flex-col gap-1 xl:flex xl:w-auto xl:flex-row xl:flex-wrap xl:items-center'
             }
           >
-            {NAV_ITEMS.map(({ section, label, href }) => (
-              <a
-                key={href}
-                href={href}
-                aria-current={isNavSectionActive(currentRoute, section) ? 'page' : undefined}
-                className="rounded-lg px-3 py-3 text-sm font-semibold text-secondary hover:bg-slate-100 aria-[current]:bg-peach aria-[current]:text-brand"
-                onClick={(e) => {
-                  if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-                  e.preventDefault();
-                  setOpen(false);
-                  onNavigate(href);
-                }}
-              >
-                {label}
-              </a>
-            ))}
+            {isSignedIn
+              ? WORKSPACE_NAV_ITEMS.map(({ label, href, isActive }) => (
+                  <a
+                    key={href}
+                    href={href}
+                    aria-current={isActive(currentRoute) ? 'page' : undefined}
+                    className="rounded-lg px-2.5 py-2.5 text-sm font-semibold text-secondary hover:bg-slate-100 aria-[current]:bg-peach aria-[current]:text-brand"
+                    onClick={(e) => handleLinkClick(e, href)}
+                  >
+                    {label}
+                  </a>
+                ))
+              : PUBLIC_NAV_ITEMS.map(({ section, label, href }) => (
+                  <a
+                    key={href}
+                    href={href}
+                    aria-current={isNavSectionActive(currentRoute, section) ? 'page' : undefined}
+                    className="rounded-lg px-3 py-3 text-sm font-semibold text-secondary hover:bg-slate-100 aria-[current]:bg-peach aria-[current]:text-brand"
+                    onClick={(e) => handleLinkClick(e, href)}
+                  >
+                    {label}
+                  </a>
+                ))}
           </nav>
-          <div className={(open ? 'flex' : 'hidden') + ' flex-wrap items-center gap-1 xl:flex'}>
+          <div
+            className={
+              (open ? 'flex' : 'hidden') +
+              ' w-full flex-wrap items-center gap-2 xl:flex xl:w-auto'
+            }
+          >
             {readOnly ? (
               <strong className="muted">Walletless verification</strong>
             ) : walletSession ? (
@@ -155,6 +237,40 @@ export function Layout({
               >
                 <Icon name="wallet" />
                 {isConnectingWallet ? 'Connecting…' : 'Connect wallet'}
+              </Button>
+            )}
+            {isSignedIn && authUser ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {isLocalPreview && (
+                  <span className="rounded-full bg-warning-soft px-2.5 py-1 text-xs font-semibold text-warning">
+                    Local preview
+                  </span>
+                )}
+                <span
+                  className="max-w-[160px] truncate text-sm font-medium text-secondary"
+                  title={authUser.email}
+                >
+                  {authUser.name?.trim() ? authUser.name : authUser.email}
+                </span>
+                <Button
+                  className="small quiet"
+                  onClick={() => {
+                    setOpen(false);
+                    onSignOut?.();
+                  }}
+                >
+                  Sign out
+                </Button>
+              </div>
+            ) : (
+              <Button
+                className="small brand"
+                onClick={() => {
+                  setOpen(false);
+                  onNavigate(WORKSPACE_ROUTE_PATHS.login);
+                }}
+              >
+                Sign in
               </Button>
             )}
           </div>
