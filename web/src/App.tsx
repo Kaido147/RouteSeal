@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { Skeleton } from './components/Feedback';
 import { Layout } from './components/Layout.tsx';
 import { createApiClient } from './lib/api/client.ts';
 import { createAuthClient, type AuthSession } from './lib/auth/index.ts';
@@ -377,6 +378,7 @@ export function App({ initialPath }: AppProps) {
       walletSession={walletSession}
       isConnectingWallet={isConnectingWallet}
       walletError={walletError}
+      onDismissWalletError={() => setWalletError(null)}
       authUser={
         authSession
           ? { email: authSession.user.email, name: authSession.user.name ?? undefined }
@@ -388,13 +390,7 @@ export function App({ initialPath }: AppProps) {
       onDisconnectWallet={() => void handleDisconnectWallet()}
       onNavigate={handleNavigate}
     >
-      <Suspense
-        fallback={
-          <div className="card py-8 text-center text-sm text-muted">Loading workspace…</div>
-        }
-      >
-        {renderPage()}
-      </Suspense>
+      <Suspense fallback={<Skeleton label="Loading workspace…" />}>{renderPage()}</Suspense>
     </Layout>
   );
 }

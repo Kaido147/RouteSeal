@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from './Button';
 import { Icon } from './Icons';
 export function CopyButton({
@@ -11,6 +11,11 @@ export function CopyButton({
   compact?: boolean;
 }) {
   const [feedback, setFeedback] = useState('');
+  useEffect(() => {
+    if (feedback !== 'Copied') return;
+    const timer = setTimeout(() => setFeedback(''), 2200);
+    return () => clearTimeout(timer);
+  }, [feedback]);
   return (
     <span className="inline-flex max-w-full flex-wrap items-center">
       <Button
@@ -26,10 +31,10 @@ export function CopyButton({
           }
         }}
       >
-        <Icon name="copy" size={16} />
+        <Icon name={feedback === 'Copied' ? 'check' : 'copy'} size={16} />
         {!compact && 'Copy ' + label}
       </Button>
-      <span role="status" className="text-sm">
+      <span role="status" className={feedback === 'Copied' ? 'confirmation' : 'text-sm'}>
         {feedback}
       </span>
     </span>

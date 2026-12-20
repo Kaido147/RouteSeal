@@ -49,7 +49,7 @@ export function StatusBadge({ status, className = '' }: StatusBadgeProps) {
   const meta = STATUS_META[status];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border-transparent px-2.5 py-0.5 text-sm font-semibold ${meta.className} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-full status-pill px-2.5 py-0.5 text-sm font-semibold ${meta.className} ${className}`}
     >
       <span aria-hidden="true">{meta.icon}</span>
       <span>{meta.label}</span>

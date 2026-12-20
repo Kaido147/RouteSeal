@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrandMark } from './BrandMark';
 import { Icon } from './Icons';
 import { Button } from './Button';
@@ -116,6 +116,19 @@ export function Layout({
   const appConfig = getAppConfig();
 
   const [open, setOpen] = useState(false);
+  const [raised, setRaised] = useState(false);
+  const accountMenu = useRef<HTMLButtonElement>(null);
+  const [showAccount, setShowAccount] = useState(false);
+  useEffect(() => {
+    const scroll = () => setRaised(window.scrollY > 36);
+    scroll();
+    window.addEventListener('scroll', scroll, { passive: true });
+    return () => window.removeEventListener('scroll', scroll);
+  }, []);
+  useEffect(() => {
+    setOpen(false);
+    setShowAccount(false);
+  }, [currentRoute.name]);
   const menu = useRef<HTMLButtonElement>(null);
   const readOnly = currentRoute.name === 'verify';
   const isSignedIn = Boolean(authUser);
@@ -128,7 +141,7 @@ export function Layout({
   };
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div data-route={currentRoute.name} className="shell flex min-h-screen flex-col">
       <a
         href="#main"
         onClick={(e) => {
@@ -141,10 +154,7 @@ export function Layout({
       >
         Skip to content
       </a>
-      <div
-        aria-label="Network and non-custodial disclosures"
-        className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 bg-peach px-4 py-2 text-center text-[.8125rem] font-medium text-orange-950"
-      >
+      <div aria-label="Network and non-custodial disclosures" className="network">
         <strong className="inline-flex items-center gap-2">
           <span className="size-2 rounded-full bg-brand" />
           Stellar Testnet
@@ -154,15 +164,26 @@ export function Layout({
         <span>{appConfig.allowedAssetLabel}</span>
       </div>
       <header
-        className="border-b border-line bg-white"
+        className={'masthead' + (raised ? ' raised' : '') + (open ? ' expanded' : '')}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) {
+            setOpen(false);
+            setShowAccount(false);
+          }
+        }}
         onKeyDown={(e) => {
+          if (e.key === 'Escape' && showAccount) {
+            setShowAccount(false);
+            accountMenu.current?.focus();
+            return;
+          }
           if (open && e.key === 'Escape') {
             setOpen(false);
             menu.current?.focus();
           }
         }}
       >
-        <div className="wrap flex flex-wrap items-center justify-between gap-3 py-4">
+        <div className="wrap flex flex-wrap items-center justify-between gap-3 py-3 xl:flex-nowrap">
           <a
             href={isSignedIn ? WORKSPACE_ROUTE_PATHS.dashboard : '/'}
             className="flex items-center gap-2 text-[1.375rem] font-bold tracking-tight text-ink hover:no-underline"
@@ -186,7 +207,7 @@ export function Layout({
             aria-label="Main navigation"
             className={
               (open ? 'flex' : 'hidden') +
-              ' w-full flex-col gap-1 xl:flex xl:w-auto xl:flex-row xl:flex-wrap xl:items-center'
+              ' w-full flex-col gap-1 xl:flex xl:w-auto xl:flex-row xl:items-center'
             }
           >
             {isSignedIn
@@ -213,66 +234,83 @@ export function Layout({
                   </a>
                 ))}
           </nav>
-          <div
-            className={
-              (open ? 'flex' : 'hidden') +
-              ' w-full flex-wrap items-center gap-2 xl:flex xl:w-auto'
-            }
-          >
-            {readOnly ? (
-              <strong className="muted">Walletless verification</strong>
-            ) : walletSession ? (
-              <>
-                <AddressChip compact value={walletSession.address} />
-                <Button className="small outline-btn" onClick={onDisconnectWallet}>
-                  Disconnect
-                </Button>
-              </>
-            ) : (
-              <Button
-                className="small outline-btn"
-                onClick={onConnectWallet}
-                busy={isConnectingWallet}
-                aria-label="Connect Stellar Wallet (Freighter / Varial)"
+          <div className={'sessions ' + (isSignedIn || walletSession ? 'grouped' : '')}>
+            <Button
+              className="account-toggle small"
+              ref={accountMenu}
+              aria-expanded={showAccount}
+              onClick={() => setShowAccount(!showAccount)}
+            >
+              <Icon name="wallet" />
+              {authUser ? 'Account' : 'Wallet'} <span aria-hidden="true">⌄</span>
+            </Button>
+            <div className="session-panel">
+              <div
+                className={
+                  (open ? 'flex' : 'hidden') +
+                  ' w-full flex-wrap items-center gap-2 xl:flex xl:w-auto'
+                }
               >
-                <Icon name="wallet" />
-                {isConnectingWallet ? 'Connecting…' : 'Connect wallet'}
-              </Button>
-            )}
-            {isSignedIn && authUser ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {isLocalPreview && (
-                  <span className="rounded-full bg-warning-soft px-2.5 py-1 text-xs font-semibold text-warning">
-                    Local preview
-                  </span>
+                {readOnly ? (
+                  <strong className="muted">Walletless verification</strong>
+                ) : walletSession ? (
+                  <>
+                    <AddressChip compact value={walletSession.address} />
+                    <Button className="small outline-btn" onClick={onDisconnectWallet}>
+                      Disconnect
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    className="small outline-btn"
+                    onClick={() => {
+                      setOpen(false);
+                      setShowAccount(false);
+                      onConnectWallet();
+                    }}
+                    busy={isConnectingWallet}
+                    aria-label="Connect Stellar Wallet (Freighter / Varial)"
+                  >
+                    <Icon name="wallet" />
+                    {isConnectingWallet ? 'Connecting…' : 'Connect wallet'}
+                  </Button>
                 )}
-                <span
-                  className="max-w-[160px] truncate text-sm font-medium text-secondary"
-                  title={authUser.email}
-                >
-                  {authUser.name?.trim() ? authUser.name : authUser.email}
-                </span>
-                <Button
-                  className="small quiet"
-                  onClick={() => {
-                    setOpen(false);
-                    onSignOut?.();
-                  }}
-                >
-                  Sign out
-                </Button>
+                {isSignedIn && authUser ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isLocalPreview && (
+                      <span className="rounded-full bg-warning-soft px-2.5 py-1 text-xs font-semibold text-warning">
+                        Local preview
+                      </span>
+                    )}
+                    <span
+                      className="max-w-[160px] truncate text-sm font-medium text-secondary"
+                      title={authUser.email}
+                    >
+                      {authUser.name?.trim() ? authUser.name : authUser.email}
+                    </span>
+                    <Button
+                      className="small quiet"
+                      onClick={() => {
+                        setOpen(false);
+                        onSignOut?.();
+                      }}
+                    >
+                      Sign out
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    className="small"
+                    onClick={() => {
+                      setOpen(false);
+                      onNavigate(WORKSPACE_ROUTE_PATHS.login);
+                    }}
+                  >
+                    Sign in
+                  </Button>
+                )}
               </div>
-            ) : (
-              <Button
-                className="small brand"
-                onClick={() => {
-                  setOpen(false);
-                  onNavigate(WORKSPACE_ROUTE_PATHS.login);
-                }}
-              >
-                Sign in
-              </Button>
-            )}
+            </div>
           </div>
         </div>
       </header>

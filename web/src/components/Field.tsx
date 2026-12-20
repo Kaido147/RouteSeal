@@ -44,7 +44,7 @@ export function Field({
         onInvalid={(e) => setInvalid(e.currentTarget.validationMessage)}
         onBlur={(e) => setInvalid(e.target.validationMessage)}
       />
-      <p id={id + '-note'} className={invalid ? 'text-sm text-danger' : 'muted'}>
+      <p aria-live="polite" id={id + '-note'} className={invalid ? 'text-sm text-danger' : 'muted'}>
         {invalid} {help}
       </p>
     </div>
