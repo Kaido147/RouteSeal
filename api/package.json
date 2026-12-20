@@ -1,0 +1,28 @@
+{
+  "name": "routeseal-api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.0",
+    "@stellar/stellar-sdk": "17.5.0",
+    "hono": "^4.7.10",
+    "jose": "^6.0.11",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250520.0",
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.4",
+    "pg": "^8.16.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.1.0"
+  }
+}

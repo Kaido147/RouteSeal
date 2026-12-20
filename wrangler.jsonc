@@ -1,21 +1,24 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "routeseal-testnet",
+  "main": "./api/src/worker.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "directory": "./web/dist",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS"
+  },
+  // Non-secret runtime vars ONLY.
+  // Secrets (`DATABASE_URL` with least-privilege `routeseal_app` NOBYPASSRLS role)
+  // MUST be configured via `wrangler secret put DATABASE_URL` and NEVER committed here.
+  "vars": {
+    "STELLAR_NETWORK_PASSPHRASE": "Test SDF Network ; September 2015",
+    "STELLAR_RPC_URL": "https://soroban-testnet.stellar.org",
+    "ROUTESEAL_CONTRACT_ID": "CDSFQT7BTU75GMJ7RUDGCY4V76ITV42SFBDCX22HCFJ76Z74DA4I644T",
+    "ALLOWED_ASSET_CONTRACT_ID": "CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ",
+    "NEON_AUTH_BASE_URL": "",
+    "NEON_AUTH_JWKS_URL": "",
+    "NEON_AUTH_ISSUER": ""
   }
-  // H1+ Worker API & non-secret runtime vars (uncomment when api/ is added):
-  // "main": "./api/src/worker.ts",
-  // "vars": {
-  //   "STELLAR_NETWORK_PASSPHRASE": "Test SDF Network ; September 2015",
-  //   "STELLAR_RPC_URL": "https://soroban-testnet.stellar.org",
-  //   "STELLAR_HORIZON_URL": "https://horizon-testnet.stellar.org",
-  //   "ROUTESEAL_CONTRACT_ID": "",
-  //   "ALLOWED_ASSET_CONTRACT_ID": "",
-  //   "NEON_AUTH_JWKS_URL": ""
-  // }
-  // Secrets (DATABASE_URL, etc.) MUST be configured via `wrangler secret put` and never committed here.
 }
