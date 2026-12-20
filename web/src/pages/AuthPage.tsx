@@ -82,10 +82,7 @@ export function AuthPage({
   onAuthenticated,
   onNavigate,
 }: AuthPageProps) {
-  const authClient = useMemo(
-    () => providedAuthClient ?? createAuthClient(),
-    [providedAuthClient],
-  );
+  const authClient = useMemo(() => providedAuthClient ?? createAuthClient(), [providedAuthClient]);
 
   const [tab, setTab] = useState<AuthTabMode>(initialMode);
   const [name, setName] = useState('');
@@ -137,25 +134,31 @@ export function AuthPage({
   };
 
   return (
-    <div className="mx-auto max-w-xl space-y-6">
-      <SectionHeader
-        kicker="Off-Chain Workspace Access"
-        title={tab === 'signup' ? 'Create workspace account' : 'Sign in to RouteSeal'}
-        description="Access your non-authoritative business profile, saved contacts, invoice drafts, and RPC-verified payment cache."
-      />
+    <div className="auth-split">
+      <div className="auth-intro">
+        <SectionHeader
+          kicker="Business workspace"
+          title={tab === 'signup' ? 'Create workspace account' : 'Sign in to RouteSeal'}
+          description="Manage your contacts, prepare invoices and review Testnet payments."
+        />
 
+        <ol className="identity-guide">
+          <li>
+            <b>Website profile</b> Your private business workspace.
+          </li>
+          <li>
+            <b>Linked wallet</b> A saved address. Each transaction still needs your wallet
+            signature.
+          </li>
+          <li>
+            <b>On-chain merchant</b> Requires separate registration and acceptance.
+          </li>
+          <li>
+            <b>Demo issuer</b> Attests Testnet merchants only.
+          </li>
+        </ol>
+      </div>
       <Card className="space-y-4">
-        <div role="alert" className="rounded-lg border border-border bg-surface-muted p-3 text-sm">
-          <p className="font-semibold text-primary">
-            Website Login vs. Stellar Wallet Authorization
-          </p>
-          <p className="mt-1 text-secondary">
-            Creating a website account creates your off-chain workspace only — it does not attest
-            an on-chain merchant or authorize wallet payments. Soroban transactions always require
-            explicit Stellar wallet signing (<code>require_auth()</code>).
-          </p>
-        </div>
-
         {sessionExpiredNotice && (
           <div role="alert" className="failure">
             <h3>Session Expired</h3>
@@ -178,18 +181,20 @@ export function AuthPage({
           />
         )}
 
-        <div className="flex gap-2 border-b border-border pb-3" role="tablist" aria-label="Authentication mode">
+        <div
+          className="flex gap-2 border-b border-border pb-3"
+          role="group"
+          aria-label="Authentication mode"
+        >
           <Button
-            role="tab"
-            aria-selected={tab === 'login'}
+            aria-pressed={tab === 'login'}
             className={tab === 'login' ? '' : 'outline-btn'}
             onClick={() => switchTab('login')}
           >
             Sign In
           </Button>
           <Button
-            role="tab"
-            aria-selected={tab === 'signup'}
+            aria-pressed={tab === 'signup'}
             className={tab === 'signup' ? '' : 'outline-btn'}
             onClick={() => switchTab('signup')}
           >
@@ -240,6 +245,10 @@ export function AuthPage({
             </Button>
           </div>
         </form>
+        <p className="muted">
+          Creating a website account does not attest an on-chain merchant or authorize wallet
+          payments.
+        </p>
 
         {authClient.canUseLocalDevPreview && (
           <div className="space-y-2 border-t border-border pt-4">

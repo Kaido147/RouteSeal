@@ -1,3 +1,4 @@
+import { PaymentSteps } from '../components/PaymentSteps';
 import { Button } from '../components/Button';
 import { AddressChip } from '../components/AddressChip';
 import { Card, Fact } from '../components/Card';
@@ -142,9 +143,7 @@ export function SettlementPreSignSummary({
         </span>
       </div>
       {loading ? (
-        <p role="status">
-          Simulating Soroban authorization tree before opening your wallet…
-        </p>
+        <p role="status">Simulating Soroban authorization tree before opening your wallet…</p>
       ) : (
         <p>
           {summary
@@ -203,8 +202,8 @@ export function ArchivalRestoreBanner({
       <p>{detail.message}</p>
       <p className="muted">
         Restore the archived entry on Stellar Testnet (estimated resource fee:{' '}
-        <code>{detail.minResourceFee}</code> stroops) using any connected Testnet account, then
-        this page will automatically reload the mandate.
+        <code>{detail.minResourceFee}</code> stroops) using any connected Testnet account, then this
+        page will automatically reload the mandate.
       </p>
       <div className="actions">
         <Button busy={restoring} disabled={disabled || restoring} onClick={onRestore}>
@@ -625,6 +624,7 @@ export function MandatePage({
         title="Mandate details"
         description="Inspect the recorded approval and its current status. Only Pay Approved Invoice transfers tokens."
       />
+      <PaymentSteps step={2} />
       {!review && (
         <Card>
           <form
@@ -663,7 +663,7 @@ export function MandatePage({
       )}
       {mandate && derivedStatus && (
         <>
-          <Card className="space-y-5">
+          <Card className="checkout space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 tabIndex={-1} id="final-review">
                 {review ? 'Pay Approved Invoice' : 'Payment authorization'}

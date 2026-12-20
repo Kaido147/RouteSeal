@@ -43,16 +43,17 @@ const STATUS_META: Record<BadgeStatus, { label: string; icon: string; className:
 export interface StatusBadgeProps {
   status: BadgeStatus;
   className?: string;
+  label?: string;
 }
 
-export function StatusBadge({ status, className = '' }: StatusBadgeProps) {
+export function StatusBadge({ status, label, className = '' }: StatusBadgeProps) {
   const meta = STATUS_META[status];
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full status-pill px-2.5 py-0.5 text-sm font-semibold ${meta.className} ${className}`}
     >
       <span aria-hidden="true">{meta.icon}</span>
-      <span>{meta.label}</span>
+      <span className="capitalize">{label ?? meta.label}</span>
     </span>
   );
 }

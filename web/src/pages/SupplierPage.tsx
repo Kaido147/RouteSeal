@@ -331,11 +331,11 @@ export function SupplierPage({
   return (
     <div className="space-y-6">
       <SectionHeader
-        kicker="Receiving accounts"
+        kicker="Supplier operations"
         title="Supplier workspace"
         description="Load your merchant record to create a payment request or manage your receiving route."
       />
-      <Card>
+      <Card className="lookup">
         <form
           className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-start"
           onSubmit={handleLookupSubmit}
@@ -466,6 +466,7 @@ export function SupplierPage({
         <>
           <div className="grid items-start gap-6 lg:grid-cols-[1.65fr_1fr]">
             <Card className="space-y-4">
+              <p className="eyebrow">Share by link</p>
               <h2>Create payment request</h2>
               <p className="muted">
                 This off-chain request authorizes no payment. The buyer checks the active route

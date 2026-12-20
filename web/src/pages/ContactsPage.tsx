@@ -16,11 +16,7 @@ export type { WorkspacePageProps };
 
 const HEX_64_RE = /^[0-9a-fA-F]{64}$/;
 
-export function ContactsPage({
-  apiClient,
-  contractClient,
-  onNavigate,
-}: WorkspacePageProps) {
+export function ContactsPage({ apiClient, contractClient, onNavigate }: WorkspacePageProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -48,7 +44,9 @@ export function ContactsPage({
       const uniqueIds = Array.from(
         new Set(
           list
-            .filter((c) => c.kind === 'supplier' && c.merchantIdHex && HEX_64_RE.test(c.merchantIdHex))
+            .filter(
+              (c) => c.kind === 'supplier' && c.merchantIdHex && HEX_64_RE.test(c.merchantIdHex),
+            )
             .map((c) => c.merchantIdHex!.toLowerCase()),
         ),
       );
@@ -105,6 +103,7 @@ export function ContactsPage({
   }
 
   function startEdit(contact: Contact) {
+    document.getElementById('contact-editor')?.focus();
     setEditingId(contact.id);
     setKind(contact.kind);
     setDisplayName(contact.displayName);
@@ -130,15 +129,11 @@ export function ContactsPage({
       return;
     }
     if (trimmedWallet && !StrKey.isValidEd25519PublicKey(trimmedWallet)) {
-      setError(
-        mapRouteSealError(new Error('Wallet address must be a valid Stellar G-address.')),
-      );
+      setError(mapRouteSealError(new Error('Wallet address must be a valid Stellar G-address.')));
       return;
     }
     if (trimmedMerchant && !HEX_64_RE.test(trimmedMerchant)) {
-      setError(
-        mapRouteSealError(new Error('Merchant ID must be 64 hexadecimal characters.')),
-      );
+      setError(mapRouteSealError(new Error('Merchant ID must be 64 hexadecimal characters.')));
       return;
     }
 
@@ -215,8 +210,8 @@ export function ContactsPage({
     <div className="space-y-6">
       <SectionHeader
         kicker="Counterparty Directory"
-        title="Suppliers & Buyers"
-        description="Save named counterparties for faster invoicing. Supplier contacts with a Merchant ID are verified live against the Soroban Testnet registry."
+        title="Contacts"
+        description="Save buyers and suppliers. We check supplier merchant IDs against the Testnet registry."
       />
 
       {apiClient.isLocalPreview && (
@@ -233,10 +228,11 @@ export function ContactsPage({
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <Card>
+        <Card className="editor" id="contact-editor" tabIndex={-1}>
           <h2 className="mb-1">{editingId ? 'Edit Contact' : 'Add Contact'}</h2>
           <p className="muted mb-4">
-            Store off-chain contact details. On-chain attestation is always checked live from Soroban.
+            Store off-chain contact details. On-chain attestation is always checked live from
+            Soroban.
           </p>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
@@ -358,7 +354,10 @@ export function ContactsPage({
                 const isSupplierWithMerchant = contact.kind === 'supplier' && Boolean(mId);
 
                 return (
-                  <article key={contact.id} className="space-y-3 py-4 first:pt-0 last:pb-0">
+                  <article
+                    key={contact.id}
+                    className="contact-row space-y-3 py-4 first:pt-0 last:pb-0"
+                  >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -422,9 +421,12 @@ export function ContactsPage({
                         ) : (
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
-                              <span className="font-semibold text-danger">Not Attested / Revoked</span>
+                              <span className="font-semibold text-danger">
+                                Not Attested / Revoked
+                              </span>
                               <p className="muted text-xs">
-                                This supplier is not currently active in the on-chain merchant registry.
+                                This supplier is not currently active in the on-chain merchant
+                                registry.
                               </p>
                             </div>
                             <Button

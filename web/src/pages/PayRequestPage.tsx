@@ -1,3 +1,4 @@
+import { PaymentSteps } from '../components/PaymentSteps';
 import { Button } from '../components/Button';
 import { AddressChip } from '../components/AddressChip';
 import { Card, Fact } from '../components/Card';
@@ -61,11 +62,7 @@ export interface NormalizedPayReview {
 
 const MANDATE_REQUEST_STORAGE_PREFIX = 'routeseal.mandateRequestId.';
 
-function readStringField(
-  obj: Record<string, unknown>,
-  camelKey: string,
-  snakeKey: string,
-): string {
+function readStringField(obj: Record<string, unknown>, camelKey: string, snakeKey: string): string {
   const value = obj[camelKey] ?? obj[snakeKey];
   return typeof value === 'string' ? value : '';
 }
@@ -94,11 +91,7 @@ export function normalizePublicPayRequest(
   return {
     requestId: readStringField(rec, 'requestId', 'request_id'),
     merchantIdHex: readStringField(rec, 'merchantIdHex', 'merchant_id_hex').toLowerCase(),
-    supplierBusinessName: readStringField(
-      rec,
-      'supplierBusinessName',
-      'supplier_business_name',
-    ),
+    supplierBusinessName: readStringField(rec, 'supplierBusinessName', 'supplier_business_name'),
     supplierInvoiceId: readStringField(rec, 'supplierInvoiceId', 'supplier_invoice_id'),
     invoiceKeyHex: readStringField(rec, 'invoiceKeyHex', 'invoice_key_hex').toLowerCase(),
     invoiceDigestHex: readStringField(rec, 'invoiceDigestHex', 'invoice_digest_hex').toLowerCase(),
@@ -180,13 +173,13 @@ export function evaluatePayRequestSecurity(params: {
 
   const hostedCommitmentMismatch = Boolean(
     review?.source === 'hosted' &&
-      !isLocalPreview &&
-      commitments &&
-      ((review.hostedInvoiceKeyHex &&
-        review.hostedInvoiceKeyHex.toLowerCase() !== commitments.invoiceKeyHex.toLowerCase()) ||
-        (review.hostedInvoiceDigestHex &&
-          review.hostedInvoiceDigestHex.toLowerCase() !==
-            commitments.invoiceDigestHex.toLowerCase())),
+    !isLocalPreview &&
+    commitments &&
+    ((review.hostedInvoiceKeyHex &&
+      review.hostedInvoiceKeyHex.toLowerCase() !== commitments.invoiceKeyHex.toLowerCase()) ||
+      (review.hostedInvoiceDigestHex &&
+        review.hostedInvoiceDigestHex.toLowerCase() !==
+          commitments.invoiceDigestHex.toLowerCase())),
   );
 
   const isMerchantRevoked = merchant?.status === 'Revoked';
@@ -196,9 +189,9 @@ export function evaluatePayRequestSecurity(params: {
 
   const isHostedClosed = Boolean(
     review?.source === 'hosted' &&
-      (review.hostedStatus === 'cancelled' ||
-        review.hostedStatus === 'expired' ||
-        review.hostedStatus === 'settled'),
+    (review.hostedStatus === 'cancelled' ||
+      review.hostedStatus === 'expired' ||
+      review.hostedStatus === 'settled'),
   );
 
   const expectedAsset = review?.assetContractId === allowedAssetContractId;
@@ -212,24 +205,24 @@ export function evaluatePayRequestSecurity(params: {
     review?.source === 'hosted'
       ? Boolean(
           merchant &&
-            merchant.status === 'Active' &&
-            merchant.merchantId === review.merchantId &&
-            merchant.activeRecipient === review.claimedRecipient &&
-            !hostedCommitmentMismatch &&
-            !isHostedClosed,
+          merchant.status === 'Active' &&
+          merchant.merchantId === review.merchantId &&
+          merchant.activeRecipient === review.claimedRecipient &&
+          !hostedCommitmentMismatch &&
+          !isHostedClosed,
         )
       : true;
 
   const routeVerified = Boolean(
     review &&
-      merchant &&
-      expectedAsset &&
-      !isMerchantRevoked &&
-      !recipientTampered &&
-      !routeVersionMismatch &&
-      !isAssetMismatch &&
-      fragmentRouteOk &&
-      hostedRouteOk,
+    merchant &&
+    expectedAsset &&
+    !isMerchantRevoked &&
+    !recipientTampered &&
+    !routeVersionMismatch &&
+    !isAssetMismatch &&
+    fragmentRouteOk &&
+    hostedRouteOk,
   );
 
   return {
@@ -499,17 +492,17 @@ export function PayRequestPage({
   const canCreateMandate =
     Boolean(
       walletSession &&
-        review &&
-        merchant &&
-        commitments &&
-        contractConfig &&
-        !loadingHosted &&
-        !loadingChain &&
-        !chainError &&
-        createError?.layer !== 'rpc-storage' &&
-        security.routeVerified &&
-        !isBuyerMismatch &&
-        !isExpired,
+      review &&
+      merchant &&
+      commitments &&
+      contractConfig &&
+      !loadingHosted &&
+      !loadingChain &&
+      !chainError &&
+      createError?.layer !== 'rpc-storage' &&
+      security.routeVerified &&
+      !isBuyerMismatch &&
+      !isExpired,
     ) && !creating;
 
   const handleCreateMandate = async () => {
@@ -593,6 +586,7 @@ export function PayRequestPage({
         kicker="Buyer · Step 1 of 2"
         description="Compare the supplier’s instructions with the registered on-chain payout account. Approval records terms only — zero funds moved or reserved."
       />
+      <PaymentSteps step={1} />
       {loadingHosted && (
         <Card>
           <p role="status">Loading hosted payment request…</p>
@@ -603,10 +597,12 @@ export function PayRequestPage({
         <Card>{requestForm}</Card>
       ) : review ? (
         <>
-          <Card className="space-y-5">
+          <Card className="checkout space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <strong>Awaiting your approval</strong>
+                <strong>
+                  {security.isHostedClosed || isExpired ? 'Request closed' : 'Awaiting your approval'}
+                </strong>
                 <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-secondary">
                   {review.source === 'hosted' ? 'Hosted payment request' : 'Stateless #p= link'}
                 </span>
@@ -722,7 +718,12 @@ export function PayRequestPage({
                     </p>
                   </div>
                   <div className="notice">
-                    <strong>Verified Payout Account v{merchant.routeVersion}</strong>
+                    <strong>
+                      {merchant.status === 'Active'
+                        ? 'Verified Payout Account'
+                        : 'Inactive payout account'}{' '}
+                      v{merchant.routeVersion}
+                    </strong>
                     <p>
                       <AddressChip value={merchant.activeRecipient} label="registered recipient" />
                     </p>
@@ -809,7 +810,13 @@ export function PayRequestPage({
                 <Fact label="Signer (Buyer)">
                   <AddressChip compact value={verifiedAuthSummary?.signer ?? review.buyer} />
                 </Fact>
-                <Fact label="Verified Payout Account">
+                <Fact
+                  label={
+                    merchant?.status === 'Active'
+                      ? 'Verified Payout Account'
+                      : 'Payout account · unverified'
+                  }
+                >
                   <AddressChip
                     compact
                     value={merchant ? merchant.activeRecipient : review.claimedRecipient}

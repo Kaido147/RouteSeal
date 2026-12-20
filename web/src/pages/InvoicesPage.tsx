@@ -12,12 +12,7 @@ import {
   formatAtomicToDecimal,
   parseDecimalToAtomic,
 } from '../lib/amount/index.ts';
-import type {
-  BusinessProfile,
-  Contact,
-  InvoiceRecord,
-  InvoiceStatus,
-} from '../lib/api/types.ts';
+import type { BusinessProfile, Contact, InvoiceRecord, InvoiceStatus } from '../lib/api/types.ts';
 import { getAppConfig } from '../lib/config.ts';
 import { mapRouteSealError } from '../lib/errors/index.ts';
 import type { Merchant, RouteSealUiError } from '../lib/types.ts';
@@ -97,9 +92,7 @@ export function InvoicesPage({
     async (list: InvoiceRecord[]) => {
       const uniqueIds = Array.from(
         new Set(
-          list
-            .map((inv) => inv.merchantIdHex.toLowerCase())
-            .filter((id) => HEX_64_RE.test(id)),
+          list.map((inv) => inv.merchantIdHex.toLowerCase()).filter((id) => HEX_64_RE.test(id)),
         ),
       );
       if (uniqueIds.length === 0) return;
@@ -244,7 +237,7 @@ export function InvoicesPage({
 
       setInvoices((prev) => [created, ...prev]);
       setSelectedInvoiceId(created.id);
-      setMode('list');
+      onNavigate('/app/invoices');
       setSupplierInvoiceId('');
       setMemo('');
       setNotice(
@@ -338,15 +331,15 @@ export function InvoicesPage({
         <SectionHeader
           kicker="Invoices & Payment Requests"
           title={mode === 'create' ? 'Create Payment Request' : 'Invoices'}
-          description="Create Testnet payment requests, share read-only /pay/:requestId links, and monitor status. Stellar Testnet · Demo issuer attested · No funds reserved."
+          description="Draft a request or send a read-only payment link. Only sent requests can be shared."
         />
         <div className="actions">
           {mode === 'create' ? (
-            <Button className="outline-btn" onClick={() => setMode('list')}>
+            <Button className="outline-btn" onClick={() => onNavigate('/app/invoices')}>
               Back to Invoices
             </Button>
           ) : (
-            <Button className="brand" onClick={() => setMode('create')}>
+            <Button className="brand" onClick={() => onNavigate('/app/invoices/new')}>
               New Invoice
             </Button>
           )}
@@ -367,129 +360,150 @@ export function InvoicesPage({
       )}
 
       {mode === 'create' ? (
-        <Card>
-          <h2 className="mb-1">New Payment Request</h2>
-          <p className="muted mb-4">
-            Amounts are converted to exact atomic units with zero floating-point math. Asset:{' '}
-            <span className="font-semibold">RSDEMO (Demo Token — Not USDC)</span>.
-          </p>
+        <div className="builder">
+          <Card>
+            <h2 className="mb-1">Invoice details</h2>
+            <p className="muted mb-4">
+              Amounts are converted to exact atomic units with zero floating-point math. Asset:{' '}
+              <span className="font-semibold">RSDEMO (Demo Token — Not USDC)</span>.
+            </p>
 
-          <form onSubmit={handleFormSubmit} className="space-y-4">
-            {contacts.length > 0 && (
-              <div className="space-y-1.5">
-                <label htmlFor="invoice-contact-picker">Prefill from saved contact (optional)</label>
-                <select
-                  id="invoice-contact-picker"
-                  value={selectedContactId}
-                  onChange={(e) => handleSelectContact(e.target.value)}
+            <form onSubmit={handleFormSubmit} className="space-y-4">
+              {contacts.length > 0 && (
+                <div className="space-y-1.5">
+                  <label htmlFor="invoice-contact-picker">
+                    Prefill from saved contact (optional)
+                  </label>
+                  <select
+                    id="invoice-contact-picker"
+                    value={selectedContactId}
+                    onChange={(e) => handleSelectContact(e.target.value)}
+                  >
+                    <option value="">Enter counterparty manually</option>
+                    {contacts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.displayName} ({c.kind})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <Field
+                  label="Supplier invoice ID"
+                  value={supplierInvoiceId}
+                  change={setSupplierInvoiceId}
+                  placeholder="INV-2026-042"
+                />
+                <Field
+                  label="Amount (RSDEMO)"
+                  value={amountDisplay}
+                  change={setAmountDisplay}
+                  placeholder="25.00"
+                  hint="Up to 7 decimal places."
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Field
+                  label="Merchant ID (64-hex)"
+                  value={merchantIdHex}
+                  change={setMerchantIdHex}
+                  pattern={hex}
+                  placeholder="64 hexadecimal characters"
+                />
+                <div className="flex flex-wrap gap-2">
+                  {profile?.merchantIdHex && profile.merchantIdHex !== merchantIdHex && (
+                    <Button
+                      className="outline-btn small"
+                      onClick={() => setMerchantIdHex(profile.merchantIdHex!)}
+                    >
+                      Use Profile Merchant ID
+                    </Button>
+                  )}
+                  {HEX_64_RE.test(merchantIdHex.trim()) && (
+                    <Button
+                      className="outline-btn small"
+                      busy={lookingUpMerchant}
+                      onClick={handleLookupMerchantRecipient}
+                    >
+                      {lookingUpMerchant ? 'Looking up…' : 'Load On-Chain Active Recipient'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <Field
+                  label="Expected recipient"
+                  value={expectedRecipient}
+                  change={setExpectedRecipient}
+                  pattern={account}
+                  placeholder="G..."
+                />
+                <Field
+                  label="Buyer address"
+                  value={buyerAddress}
+                  change={setBuyerAddress}
+                  pattern={account}
+                  placeholder="G..."
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <Field
+                  label="Expires in (hours)"
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={expiryHours}
+                  change={setExpiryHours}
+                />
+                <Field
+                  label="Memo"
+                  value={memo}
+                  change={setMemo}
+                  required={false}
+                  placeholder="Freight batch #42"
+                />
+              </div>
+
+              <div className="actions pt-2">
+                <Button type="submit" className="brand" busy={submitting}>
+                  {submitting ? 'Creating…' : 'Send Payment Request'}
+                </Button>
+                <Button
+                  className="outline-btn"
+                  busy={submitting}
+                  onClick={() => void submitCreateInvoice('draft')}
                 >
-                  <option value="">Enter counterparty manually</option>
-                  {contacts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.displayName} ({c.kind})
-                    </option>
-                  ))}
-                </select>
+                  Save as Draft
+                </Button>
+                <Button className="quiet" onClick={() => onNavigate('/app/invoices')}>
+                  Cancel
+                </Button>
               </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <Field
-                label="Supplier invoice ID"
-                value={supplierInvoiceId}
-                change={setSupplierInvoiceId}
-                placeholder="INV-2026-042"
-              />
-              <Field
-                label="Amount (RSDEMO)"
-                value={amountDisplay}
-                change={setAmountDisplay}
-                placeholder="25.00"
-                hint="Up to 7 decimal places."
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Field
-                label="Merchant ID (64-hex)"
-                value={merchantIdHex}
-                change={setMerchantIdHex}
-                pattern={hex}
-                placeholder="64 hexadecimal characters"
-              />
-              <div className="flex flex-wrap gap-2">
-                {profile?.merchantIdHex && profile.merchantIdHex !== merchantIdHex && (
-                  <Button
-                    className="outline-btn small"
-                    onClick={() => setMerchantIdHex(profile.merchantIdHex!)}
-                  >
-                    Use Profile Merchant ID
-                  </Button>
-                )}
-                {HEX_64_RE.test(merchantIdHex.trim()) && (
-                  <Button
-                    className="outline-btn small"
-                    busy={lookingUpMerchant}
-                    onClick={handleLookupMerchantRecipient}
-                  >
-                    {lookingUpMerchant ? 'Looking up…' : 'Load On-Chain Active Recipient'}
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <Field
-                label="Expected recipient"
-                value={expectedRecipient}
-                change={setExpectedRecipient}
-                pattern={account}
-                placeholder="G..."
-              />
-              <Field
-                label="Buyer address"
-                value={buyerAddress}
-                change={setBuyerAddress}
-                pattern={account}
-                placeholder="G..."
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <Field
-                label="Expires in (hours)"
-                type="number"
-                min={1}
-                step={1}
-                value={expiryHours}
-                change={setExpiryHours}
-              />
-              <Field
-                label="Memo"
-                value={memo}
-                change={setMemo}
-                required={false}
-                placeholder="Freight batch #42"
-              />
-            </div>
-
-            <div className="actions pt-2">
-              <Button type="submit" className="brand" busy={submitting}>
-                {submitting ? 'Creating…' : 'Send Payment Request'}
-              </Button>
-              <Button
-                className="outline-btn"
-                busy={submitting}
-                onClick={() => void submitCreateInvoice('draft')}
-              >
-                Save as Draft
-              </Button>
-              <Button className="quiet" onClick={() => setMode('list')}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        </Card>
+            </form>
+          </Card>
+          <aside className="card draft-preview">
+            <p className="eyebrow">Buyer preview · Draft</p>
+            <h2 className="mt-5">{profile?.businessName || 'Your business'}</h2>
+            <p className="muted">{supplierInvoiceId || 'Invoice reference'}</p>
+            <p className="mt-6 text-3xl font-bold tracking-tight">{amountDisplay || '—'} RSDEMO</p>
+            <dl className="facts my-4">
+              <Fact label="Buyer">{buyerAddress || 'Enter buyer address'}</Fact>
+              <Fact label="Requested payout">{expectedRecipient || 'Enter receiving account'}</Fact>
+              <Fact label="Merchant ID">{merchantIdHex || 'Enter merchant ID'}</Fact>
+              <Fact label="Expires in">{expiryHours || '—'} hours</Fact>
+              {memo && <Fact label="Public memo">{memo}</Fact>}
+            </dl>
+            <p className="notice">
+              Anyone with the sent link can read these details. The buyer checks the live route
+              before approval.
+            </p>
+          </aside>
+        </div>
       ) : (
         <div className="space-y-4">
           <Card>
@@ -538,7 +552,7 @@ export function InvoicesPage({
                     : 'No invoices match the current filter.'}
                 </p>
                 {invoices.length === 0 && (
-                  <Button className="brand small" onClick={() => setMode('create')}>
+                  <Button className="brand small" onClick={() => onNavigate('/app/invoices/new')}>
                     Create First Invoice
                   </Button>
                 )}
@@ -556,6 +570,7 @@ export function InvoicesPage({
                       <button
                         key={inv.id}
                         type="button"
+                        aria-pressed={isSelected}
                         onClick={() => setSelectedInvoiceId(inv.id)}
                         className={`flex w-full cursor-pointer flex-col gap-2 rounded-xl px-3 py-3 text-left transition-colors ${
                           isSelected ? 'bg-peach/60' : 'hover:bg-slate-50'
@@ -565,7 +580,10 @@ export function InvoicesPage({
                           <span className="font-mono font-semibold text-ink">
                             {inv.supplierInvoiceId}
                           </span>
-                          <StatusBadge status={mapInvoiceBadge(inv.status, outdated)} />
+                          <StatusBadge
+                            label={outdated ? 'Outdated route' : inv.status}
+                            status={mapInvoiceBadge(inv.status, outdated)}
+                          />
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                           <span className="font-mono font-semibold">
@@ -574,9 +592,6 @@ export function InvoicesPage({
                               minFractionDigits: 2,
                             })}{' '}
                             RSDEMO
-                          </span>
-                          <span className="muted text-xs capitalize">
-                            {outdated ? 'Outdated route' : inv.status}
                           </span>
                         </div>
                         {inv.memo && <p className="muted truncate text-xs">{inv.memo}</p>}
@@ -593,19 +608,26 @@ export function InvoicesPage({
                       <p className="eyebrow">Invoice Detail</p>
                       <h2 className="font-mono">{selectedInvoice.supplierInvoiceId}</h2>
                     </div>
-                    <StatusBadge status={mapInvoiceBadge(selectedInvoice.status, selectedOutdated)} />
+                    <StatusBadge
+                      label={selectedOutdated ? 'Outdated route' : selectedInvoice.status}
+                      status={mapInvoiceBadge(selectedInvoice.status, selectedOutdated)}
+                    />
                   </div>
 
                   {selectedOutdated && (
                     <div className="warning mb-4" role="alert">
-                      Supplier on-chain active recipient changed or was revoked since this invoice was created. Do not settle against an outdated route.
+                      Supplier on-chain active recipient changed or was revoked since this invoice
+                      was created. Do not settle against an outdated route.
                     </div>
                   )}
 
                   <dl className="facts">
                     <Fact label="Amount">
                       <span className="font-mono font-semibold">
-                        {formatAtomicToDecimal(selectedInvoice.amountAtomic, DEFAULT_ASSET_DECIMALS)}{' '}
+                        {formatAtomicToDecimal(
+                          selectedInvoice.amountAtomic,
+                          DEFAULT_ASSET_DECIMALS,
+                        )}{' '}
                         RSDEMO (Demo Token — Not USDC)
                       </span>
                     </Fact>
@@ -613,7 +635,11 @@ export function InvoicesPage({
                       <span className="capitalize">{selectedInvoice.status}</span>
                     </Fact>
                     <Fact label="Buyer">
-                      <AddressChip value={selectedInvoice.buyerAddress} compact label="buyer address" />
+                      <AddressChip
+                        value={selectedInvoice.buyerAddress}
+                        compact
+                        label="buyer address"
+                      />
                     </Fact>
                     <Fact label="Expected Recipient">
                       <AddressChip
@@ -648,10 +674,13 @@ export function InvoicesPage({
                     <div className="notice mt-4 space-y-2">
                       <p className="font-semibold text-ink">Shareable Payment Request Link</p>
                       <p className="text-xs">
-                        Public link is read-only for non-draft invoices and never grants edit access.
+                        Public link is read-only for non-draft invoices and never grants edit
+                        access.
                       </p>
                       <div className="flex flex-wrap items-center gap-2">
-                        <code className="text-xs">{buildPublicPayUrl(selectedInvoice.requestId)}</code>
+                        <code className="text-xs">
+                          {buildPublicPayUrl(selectedInvoice.requestId)}
+                        </code>
                         <CopyButton
                           value={buildPublicPayUrl(selectedInvoice.requestId)}
                           label="payment link"
@@ -660,8 +689,9 @@ export function InvoicesPage({
                     </div>
                   ) : (
                     <p className="notice mt-4 text-xs">
-                      Draft invoices are private to your workspace. Mark as Sent to enable the public{' '}
-                      <code className="font-mono">/pay/{selectedInvoice.requestId}</code> link.
+                      Draft invoices are private to your workspace. Mark as Sent to enable the
+                      public <code className="font-mono">/pay/{selectedInvoice.requestId}</code>{' '}
+                      link.
                     </p>
                   )}
 
@@ -694,7 +724,8 @@ export function InvoicesPage({
                         </Button>
                       </>
                     )}
-                    {(selectedInvoice.status === 'sent' || selectedInvoice.status === 'approved') && (
+                    {(selectedInvoice.status === 'sent' ||
+                      selectedInvoice.status === 'approved') && (
                       <Button
                         className="outline-btn small"
                         busy={actionBusyId === selectedInvoice.id}

@@ -134,9 +134,7 @@ export function OnboardingSettingsPage({
     const trimmedMerchant = merchantIdHex.trim().toLowerCase();
 
     if (!trimmedName) {
-      setError(
-        mapRouteSealError(new Error('Business name is required.')),
-      );
+      setError(mapRouteSealError(new Error('Business name is required.')));
       return;
     }
 
@@ -150,9 +148,7 @@ export function OnboardingSettingsPage({
     }
 
     if (trimmedMerchant && !HEX_64_RE.test(trimmedMerchant)) {
-      setError(
-        mapRouteSealError(new Error('Merchant ID must be 64 hexadecimal characters.')),
-      );
+      setError(mapRouteSealError(new Error('Merchant ID must be 64 hexadecimal characters.')));
       return;
     }
 
@@ -214,13 +210,16 @@ export function OnboardingSettingsPage({
     <div className="space-y-6">
       <SectionHeader
         kicker={mode === 'onboarding' ? 'Workspace Onboarding' : 'Workspace Settings'}
-        title={mode === 'onboarding' ? 'Set up your business workspace' : 'Business profile & identity'}
-        description="Configure your off-chain workspace defaults and inspect all four identity layers. Stellar Testnet · Demo issuer attested · No funds reserved."
+        title={
+          mode === 'onboarding' ? 'Set up your business workspace' : 'Business profile & identity'
+        }
+        description="Save your business name first. You can link a wallet or merchant ID at any time."
       />
 
       {apiClient.isLocalPreview && (
         <div className="warning" role="status">
-          Local Dev Preview Mode — No Cloud Credentials Connected. Changes are stored in browser memory only.
+          Local Dev Preview Mode — No Cloud Credentials Connected. Changes are stored in browser
+          memory only.
         </div>
       )}
 
@@ -247,11 +246,12 @@ export function OnboardingSettingsPage({
           <p className="muted">Loading workspace profile and Testnet identity status…</p>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="grid items-start gap-6 lg:grid-cols-[.86fr_1.14fr]">
           <Card>
             <h2 className="mb-1">Business Profile</h2>
             <p className="muted mb-4">
-              Off-chain workspace defaults for invoicing and contacts. Never grants on-chain signing authority.
+              Off-chain workspace defaults for invoicing and contacts. Never grants on-chain signing
+              authority.
             </p>
             <form onSubmit={handleSave} className="space-y-4">
               <Field
@@ -294,7 +294,11 @@ export function OnboardingSettingsPage({
 
               <div className="actions pt-2">
                 <Button type="submit" className="brand" busy={saving}>
-                  {saving ? 'Saving…' : savedProfileExists ? 'Save Profile' : 'Create Business Profile'}
+                  {saving
+                    ? 'Saving…'
+                    : savedProfileExists
+                      ? 'Save Profile'
+                      : 'Create Business Profile'}
                 </Button>
                 <Button className="outline-btn" onClick={() => onNavigate('/app/dashboard')}>
                   Back to Dashboard
@@ -307,10 +311,11 @@ export function OnboardingSettingsPage({
             <Card>
               <h2 className="mb-1">Four-Layer Identity Status</h2>
               <p className="muted mb-4">
-                RouteSeal keeps website accounts, wallets, on-chain merchants, and the demo issuer strictly separate.
+                RouteSeal keeps website accounts, wallets, on-chain merchants, and the demo issuer
+                strictly separate.
               </p>
 
-              <dl className="facts">
+              <dl className="facts identity-steps">
                 <Fact label="1. Website Business Profile (Off-Chain)">
                   <div className="space-y-1">
                     <p className="font-semibold">
@@ -325,7 +330,8 @@ export function OnboardingSettingsPage({
                     <div className="space-y-1">
                       <AddressChip value={trimmedWallet} compact label="linked wallet" />
                       <p className="muted">
-                        Convenience default only. Contract calls still require Freighter / Varial signature.
+                        Convenience default only. Contract calls still require Freighter / Varial
+                        signature.
                       </p>
                     </div>
                   ) : (
@@ -346,7 +352,11 @@ export function OnboardingSettingsPage({
                       </div>
                       <div className="text-xs">
                         Active recipient:{' '}
-                        <AddressChip value={merchant.activeRecipient} compact label="active recipient" />
+                        <AddressChip
+                          value={merchant.activeRecipient}
+                          compact
+                          label="active recipient"
+                        />
                       </div>
                       <Button className="quiet small" onClick={() => onNavigate('/supplier')}>
                         Open Supplier Console
@@ -381,14 +391,17 @@ export function OnboardingSettingsPage({
             </Card>
 
             <Card>
+              <p className="eyebrow mb-2">Wallet setup</p>
               <h2 className="mb-1">RSDEMO Trustline Status</h2>
               <p className="muted mb-3">
-                Stellar Testnet accounts need an <code className="font-mono">RSDEMO</code> trustline to hold or receive demo tokens.
+                Stellar Testnet accounts need an <code className="font-mono">RSDEMO</code> trustline
+                to hold or receive demo tokens.
               </p>
 
               {!hasValidWallet ? (
                 <p className="notice">
-                  Save or enter a valid <code className="font-mono">G...</code> linked wallet address to check its RSDEMO trustline.
+                  Save or enter a valid <code className="font-mono">G...</code> linked wallet
+                  address to check its RSDEMO trustline.
                 </p>
               ) : trustlineLoading ? (
                 <p className="muted">Checking Horizon Testnet account & trustline…</p>
@@ -396,7 +409,8 @@ export function OnboardingSettingsPage({
                 <p className="muted">Unable to query Horizon Testnet trustline status right now.</p>
               ) : !trustline.accountExists ? (
                 <p className="warning">
-                  This Testnet account is not funded on Stellar Testnet yet. Fund it with Friendbot before adding a trustline.
+                  This Testnet account is not funded on Stellar Testnet yet. Fund it with Friendbot
+                  before adding a trustline.
                 </p>
               ) : trustline.hasTrustline ? (
                 <div className="success flex flex-wrap items-center justify-between gap-2">
@@ -411,11 +425,18 @@ export function OnboardingSettingsPage({
               ) : (
                 <div className="warning space-y-3">
                   <p>
-                    Linked wallet <span className="font-mono">{trimmedWallet.slice(0, 6)}…{trimmedWallet.slice(-6)}</span> is missing the{' '}
-                    <code className="font-mono">RSDEMO</code> trustline.
+                    Linked wallet{' '}
+                    <span className="font-mono">
+                      {trimmedWallet.slice(0, 6)}…{trimmedWallet.slice(-6)}
+                    </span>{' '}
+                    is missing the <code className="font-mono">RSDEMO</code> trustline.
                   </p>
                   <div className="actions">
-                    <Button className="brand small" busy={addingTrustline} onClick={handleAddTrustline}>
+                    <Button
+                      className="brand small"
+                      busy={addingTrustline}
+                      onClick={handleAddTrustline}
+                    >
                       {addingTrustline ? 'Submitting Trustline…' : 'Add RSDEMO Trustline'}
                     </Button>
                     {(!walletSession || walletSession.address !== trimmedWallet) && (

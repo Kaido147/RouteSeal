@@ -190,6 +190,7 @@ export function VerifyPage({
   };
   return (
     <div className="mx-auto max-w-[720px] space-y-5">
+      <p className="eyebrow">Public proof · No wallet or login required</p>
       <h1 id="proof-title" tabIndex={-1} className={result ? 'text-base text-secondary' : ''}>
         RouteSeal Proof Verifier
       </h1>
@@ -304,7 +305,7 @@ export function ProofReceipt({
     formatAtomicAmount(value, config.allowedAssetDecimals) + ' ' + config.allowedAssetCode;
   return (
     <>
-      <Card className="space-y-5 rounded-[20px] shadow-[0_8px_24px_#0f172a0d]">
+      <Card className="proof-sheet space-y-5">
         <div className={tone + ' text-center'} role="status">
           <strong className="inline-flex items-center justify-center gap-2 text-sm tracking-widest">
             <Icon name={verified ? 'check' : verdict === 'PENDING' ? 'proof' : 'alert'} />
@@ -413,6 +414,9 @@ export function ProofReceipt({
               label={verified ? 'View verified transaction' : 'Inspect transaction'}
             />
           )}
+          <Button className="outline-btn" onClick={() => window.print()}>
+            Print proof
+          </Button>
           <CopyButton key={link} label="proof link" value={link} />
         </div>
         {invoice && (
@@ -421,6 +425,7 @@ export function ProofReceipt({
             enter the same reference separately.
           </p>
         )}
+        <p className="hidden print:block">{link}</p>
         <p className="muted">Demo issuer attested · No funds reserved / Zero Escrow</p>
       </Card>
       <ErrorAlert error={result.error} />
