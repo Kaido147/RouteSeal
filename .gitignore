@@ -2,6 +2,13 @@
 .env
 .env.*
 !.env.example
+!api/.env.example
+web/.env.local
+api/.env
+api/.env.local
+.dev.vars
+.dev.vars.*
+api/.dev.vars
 *.pem
 *.key
 *.p12
@@ -45,11 +52,23 @@ __pycache__/
 .venv/
 venv/
 
+# Cloudflare Workers / Wrangler
+.wrangler/
+
 # Rust / Soroban / Stellar / Vite
 target/
 .stellar/
+.stellar/testnet-identities.json
 web/node_modules/
 web/dist/
 .vite/
 *.wasm
 test_snapshots/
+
+# Showcase / Remotion video workspace
+showcase/node_modules/
+showcase/output/*.mp4
+showcase/output/qa-frames/
+
+# Local untracked reference assets
+Assets/
