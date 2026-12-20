@@ -214,7 +214,7 @@ export function IssuerPage({ walletSession, walletAdapter, onConnectWallet }: Is
     <div className="space-y-6">
       <SectionHeader
         title="Demo issuer workspace"
-        kicker="Supplier authority"
+        kicker="Issuer operations"
         description="Register a supplier, inspect a receiving route or revoke access. Demo attestations do not establish legal KYB."
       />
       <WalletPanel
@@ -225,7 +225,7 @@ export function IssuerPage({ walletSession, walletAdapter, onConnectWallet }: Is
         busy={busy}
       />
       <div className="grid items-start gap-6 lg:grid-cols-[1fr_2fr]">
-        <Card className="space-y-5">
+        <Card className="operator-menu space-y-5">
           <h2>Issuer tasks</h2>
           <div className="grid gap-2">
             {['Register supplier', 'Approve route', 'Revoke supplier'].map((name) => (
@@ -268,6 +268,11 @@ export function IssuerPage({ walletSession, walletAdapter, onConnectWallet }: Is
         </Card>
         <Card className="space-y-5">
           <h2>{task}</h2>
+          <p className="muted">
+            {task === 'Revoke supplier'
+              ? 'Review the merchant ID carefully. Revocation blocks future settlement.'
+              : 'Review the account details before signing with the configured demo issuer.'}
+          </p>
           <ErrorAlert error={error} />
           <TransactionNotice notice={successNotice} />
           <fieldset disabled={busy}>

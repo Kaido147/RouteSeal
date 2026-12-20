@@ -12,6 +12,7 @@ import {
   routeMatches,
   signerMatches,
 } from './components/guards';
+import { PaymentSteps } from './components/PaymentSteps';
 import { Layout } from './components/Layout';
 import { HomePage } from './pages/HomePage';
 import {
@@ -103,6 +104,24 @@ describe('Signing guards', () => {
   });
 });
 
+describe('Payment presentation', () => {
+  it('labels the landing receipt as an example and keeps preview controls distinct', () => {
+    const html = renderToStaticMarkup(createElement(HomePage, { onNavigate: vi.fn() }));
+    expect(html).toContain('Example receipt');
+    expect(html).toContain('Example invoice');
+    expect(html).toContain('aria-label="Preview screens"');
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+  });
+  it.each([1, 2] as const)('marks only stage %i as current without claiming success', (step) => {
+    const html = renderToStaticMarkup(createElement(PaymentSteps, { step }));
+    expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+    expect(html).toContain('aria-current="step">0' + step);
+    expect(html).toContain('0 funds moved');
+    expect(html).toContain('Direct wallet transfer');
+    expect(html).not.toMatch(/Settled|Paid on Testnet/);
+  });
+});
+
 describe('H2-B Layout workspace navigation & HomePage CTAs', () => {
   it('renders logged-out public navigation with Sign in button', () => {
     const html = renderToStaticMarkup(
@@ -157,7 +176,7 @@ describe('H2-B Layout workspace navigation & HomePage CTAs', () => {
 
   it('renders HomePage business workspace entry CTAs alongside example proof and supplier request', () => {
     const loggedOutHtml = renderToStaticMarkup(createElement(HomePage, { onNavigate: vi.fn() }));
-    expect(loggedOutHtml).toContain('Sign up free (Testnet)');
+    expect(loggedOutHtml).toContain('Get Started');
     expect(loggedOutHtml).toContain('Open Business Workspace');
     expect(loggedOutHtml).toContain('Inspect example proof');
     expect(loggedOutHtml).toContain('Create payment request');
@@ -167,7 +186,7 @@ describe('H2-B Layout workspace navigation & HomePage CTAs', () => {
       createElement(HomePage, { onNavigate: vi.fn(), isAuthenticated: true }),
     );
     expect(loggedInHtml).toContain('Open Business Workspace');
-    expect(loggedInHtml).not.toContain('Sign up free (Testnet)');
+    expect(loggedInHtml).toContain('Get Started');
   });
 });
 

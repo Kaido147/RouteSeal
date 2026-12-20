@@ -60,10 +60,7 @@ function txStateClass(txState: TxState): string {
   }
 }
 
-export function DashboardPage({
-  apiClient,
-  onNavigate,
-}: WorkspacePageProps) {
+export function DashboardPage({ apiClient, onNavigate }: WorkspacePageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<RouteSealUiError | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
@@ -143,7 +140,7 @@ export function DashboardPage({
         <SectionHeader
           kicker="Business Workspace"
           title={summary?.profile?.businessName || 'RouteSeal Workspace'}
-          description="Track invoices, contacts, and RPC-verified Testnet settlements. Stellar Testnet · Demo issuer attested · No funds reserved."
+          description="Your invoices and latest Testnet activity."
         />
         <div className="actions">
           <Button className="brand" onClick={() => onNavigate('/app/invoices/new')}>
@@ -179,7 +176,7 @@ export function DashboardPage({
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="metrics">
             <Card>
               <p className="eyebrow">Awaiting Payment</p>
               <p className="amount mt-2">{summary.openInvoices}</p>
@@ -203,7 +200,7 @@ export function DashboardPage({
           </div>
 
           {actionQueue.length > 0 && (
-            <Card>
+            <Card className="queue">
               <h2 className="mb-3">Action Queue</h2>
               <div className="divide-y divide-line">
                 {actionQueue.map((item) => (
@@ -215,7 +212,10 @@ export function DashboardPage({
                       <p className="font-semibold">{item.title}</p>
                       <p className="muted">{item.detail}</p>
                     </div>
-                    <Button className="outline-btn small shrink-0" onClick={() => onNavigate(item.path)}>
+                    <Button
+                      className="outline-btn small shrink-0"
+                      onClick={() => onNavigate(item.path)}
+                    >
                       {item.cta}
                     </Button>
                   </div>
@@ -245,7 +245,10 @@ export function DashboardPage({
                     <div key={inv.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono font-semibold">{inv.supplierInvoiceId}</span>
-                        <StatusBadge status={mapInvoiceStatusToBadge(inv.status)} />
+                        <StatusBadge
+                          status={mapInvoiceStatusToBadge(inv.status)}
+                          label={inv.status}
+                        />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                         <span className="font-mono font-semibold">
@@ -259,7 +262,9 @@ export function DashboardPage({
                           {inv.status !== 'draft' && (
                             <Button
                               className="quiet small"
-                              onClick={() => onNavigate(`/pay/${encodeURIComponent(inv.requestId)}`)}
+                              onClick={() =>
+                                onNavigate(`/pay/${encodeURIComponent(inv.requestId)}`)
+                              }
                             >
                               Pay Link
                             </Button>
@@ -267,7 +272,9 @@ export function DashboardPage({
                           {inv.mandateIdHex && (
                             <Button
                               className="outline-btn small"
-                              onClick={() => onNavigate(`/verify/${encodeURIComponent(inv.mandateIdHex!)}`)}
+                              onClick={() =>
+                                onNavigate(`/verify/${encodeURIComponent(inv.mandateIdHex!)}`)
+                              }
                             >
                               Verify
                             </Button>
@@ -297,7 +304,10 @@ export function DashboardPage({
               ) : (
                 <div className="divide-y divide-line">
                   {summary.recentPayments.slice(0, 5).map((pmt: PaymentCacheRecord) => (
-                    <div key={pmt.mandateIdHex} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
+                    <div
+                      key={pmt.mandateIdHex}
+                      className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0"
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span
                           className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${txStateClass(pmt.txState)}`}

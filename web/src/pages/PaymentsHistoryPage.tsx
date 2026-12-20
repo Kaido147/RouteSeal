@@ -1,3 +1,4 @@
+import { Modal } from '../components/Feedback';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AddressChip } from '../components/AddressChip.tsx';
 import { Button } from '../components/Button.tsx';
@@ -14,10 +15,7 @@ import type { WorkspacePageProps } from './OnboardingSettingsPage.tsx';
 
 export type { WorkspacePageProps };
 
-const TX_STATE_META: Record<
-  TxState,
-  { label: string; badgeClass: string; description: string }
-> = {
+const TX_STATE_META: Record<TxState, { label: string; badgeClass: string; description: string }> = {
   submitted: {
     label: 'Submitted',
     badgeClass: 'bg-blue-50 text-blue-900',
@@ -45,11 +43,7 @@ function buildVerifyPath(payment: PaymentCacheRecord): string {
   return payment.txHash ? `${base}?tx=${encodeURIComponent(payment.txHash)}` : base;
 }
 
-export function PaymentsHistoryPage({
-  apiClient,
-  contractClient,
-  onNavigate,
-}: WorkspacePageProps) {
+export function PaymentsHistoryPage({ apiClient, contractClient, onNavigate }: WorkspacePageProps) {
   const appConfig = getAppConfig();
 
   const [loading, setLoading] = useState(true);
@@ -152,9 +146,9 @@ export function PaymentsHistoryPage({
       <div className="no-print space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <SectionHeader
-            kicker="Payment History & Receipts"
-            title="Testnet Payment Cache"
-            description="Inspect RPC-verified settlements, print 1-page receipts, and export formula-sanitized CSVs. Stellar Testnet · Demo issuer attested · No funds reserved."
+            kicker="Testnet ledger"
+            title="Payment history"
+            description="Check transaction status, print receipts or export the filtered list."
           />
           <div className="actions">
             <Button className="brand" busy={refreshing} onClick={handleRefreshFromChain}>
@@ -177,10 +171,9 @@ export function PaymentsHistoryPage({
         )}
 
         <div className="notice" role="status">
-          <strong>No-cron hackathon history cache:</strong> Out-of-band transactions require clicking{' '}
-          <span className="font-semibold">Refresh from Chain</span>; public Testnet RPC retains ~7
-          days of events. Always use <code className="font-mono">/verify/:id</code> for trustless
-          on-chain proof.
+          <strong>History may be incomplete.</strong> Refresh from Chain checks up to 100 events
+          within the Testnet RPC retention window of about 7 days. Open a proof to verify a
+          settlement independently.
         </div>
 
         {syncResult && (
@@ -197,7 +190,8 @@ export function PaymentsHistoryPage({
             <p className="text-xs">{syncResult.retentionNotice}</p>
             {syncResult.gapDetected && (
               <p className="mt-1 text-xs font-semibold">
-                Ledger retention gap detected (oldest available RPC ledger: {syncResult.oldestLedger}).
+                Ledger retention gap detected (oldest available RPC ledger:{' '}
+                {syncResult.oldestLedger}).
               </p>
             )}
           </div>
@@ -206,7 +200,10 @@ export function PaymentsHistoryPage({
         <ErrorAlert error={error} onDismiss={() => setError(null)} />
 
         <Card>
-          <form onSubmit={handleFilterSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <form
+            onSubmit={handleFilterSubmit}
+            className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
+          >
             <div className="space-y-1">
               <label htmlFor="pmt-search">Search</label>
               <input
@@ -291,7 +288,7 @@ export function PaymentsHistoryPage({
             </div>
           </Card>
         ) : (
-          <div className="space-y-4">
+          <div className="ledger">
             {payments.map((payment) => {
               const meta = TX_STATE_META[payment.txState] ?? TX_STATE_META.unknown;
               const verifyPath = buildVerifyPath(payment);
@@ -311,13 +308,16 @@ export function PaymentsHistoryPage({
                         </span>
                       </div>
                       <p className="font-mono text-xl font-bold">
-                        {formatAtomicToDecimal(payment.amountAtomic, DEFAULT_ASSET_DECIMALS)}{' '}
-                        RSDEMO (Demo Token — Not USDC)
+                        {formatAtomicToDecimal(payment.amountAtomic, DEFAULT_ASSET_DECIMALS)} RSDEMO
+                        (Demo Token — Not USDC)
                       </p>
                     </div>
 
                     <div className="actions">
-                      <Button className="outline-btn small" onClick={() => void openReceipt(payment)}>
+                      <Button
+                        className="outline-btn small"
+                        onClick={() => void openReceipt(payment)}
+                      >
                         Printable Receipt
                       </Button>
                       <Button className="brand small" onClick={() => onNavigate(verifyPath)}>
@@ -326,42 +326,45 @@ export function PaymentsHistoryPage({
                     </div>
                   </div>
 
-                  <dl className="facts mt-3">
-                    <Fact label="Mandate ID">
-                      <AddressChip value={payment.mandateIdHex} compact label="mandate ID" />
-                    </Fact>
-                    <Fact label="Recipient">
-                      <AddressChip value={payment.recipientAddress} compact label="recipient" />
-                    </Fact>
-                    <Fact label="Buyer">
-                      <AddressChip value={payment.buyerAddress} compact label="buyer" />
-                    </Fact>
-                    <Fact label="Ledger / Verified At">
-                      <span className="font-mono">
-                        {payment.settledLedger !== null
-                          ? `Settled ledger #${payment.settledLedger}`
-                          : payment.createdLedger !== null
-                            ? `Created ledger #${payment.createdLedger}`
-                            : 'Ledger pending'}
-                      </span>{' '}
-                      · {new Date(payment.verifiedAt).toLocaleString()}
-                    </Fact>
-                    {payment.txHash && (
-                      <Fact label="Transaction Hash">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <AddressChip value={payment.txHash} compact label="transaction hash" />
-                          <a
-                            href={explorerTxUrl(payment.txHash, appConfig.explorerBaseUrl)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs font-semibold underline"
-                          >
-                            Stellar Expert
-                          </a>
-                        </div>
+                  <details>
+                    <summary className="text-sm">Accounts, ledger and transaction</summary>
+                    <dl className="facts">
+                      <Fact label="Mandate ID">
+                        <AddressChip value={payment.mandateIdHex} compact label="mandate ID" />
                       </Fact>
-                    )}
-                  </dl>
+                      <Fact label="Recipient">
+                        <AddressChip value={payment.recipientAddress} compact label="recipient" />
+                      </Fact>
+                      <Fact label="Buyer">
+                        <AddressChip value={payment.buyerAddress} compact label="buyer" />
+                      </Fact>
+                      <Fact label="Ledger / Verified At">
+                        <span className="font-mono">
+                          {payment.settledLedger !== null
+                            ? `Settled ledger #${payment.settledLedger}`
+                            : payment.createdLedger !== null
+                              ? `Created ledger #${payment.createdLedger}`
+                              : 'Ledger pending'}
+                        </span>{' '}
+                        · {new Date(payment.verifiedAt).toLocaleString()}
+                      </Fact>
+                      {payment.txHash && (
+                        <Fact label="Transaction Hash">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <AddressChip value={payment.txHash} compact label="transaction hash" />
+                            <a
+                              href={explorerTxUrl(payment.txHash, appConfig.explorerBaseUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs font-semibold underline"
+                            >
+                              Stellar Expert
+                            </a>
+                          </div>
+                        </Fact>
+                      )}
+                    </dl>
+                  </details>
                 </Card>
               );
             })}
@@ -370,19 +373,18 @@ export function PaymentsHistoryPage({
       </div>
 
       {receiptTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4 print:static print:bg-transparent print:p-0"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="printable-receipt-title"
-        >
+        <Modal titleId="printable-receipt-title" close={() => setReceiptTarget(null)}>
           <Card className="print-receipt max-h-[90vh] w-full max-w-2xl overflow-y-auto print:max-h-none print:overflow-visible">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
               <div>
-                <p className="eyebrow">RouteSeal Settlement Receipt</p>
+                <p className="eyebrow">
+                  RouteSeal · Payment history{' '}
+                  {apiClient.isLocalPreview && '· Local preview fixture'}
+                </p>
                 <h2 id="printable-receipt-title">Stellar Testnet Payment Receipt</h2>
                 <p className="muted text-xs">
-                  Demo issuer attested · No funds reserved · {appConfig.networkPassphrase}
+                  Demo issuer attested · No funds reserved / Zero Escrow ·{' '}
+                  {appConfig.networkPassphrase}
                 </p>
               </div>
               <div className="no-print flex flex-wrap gap-2">
@@ -447,7 +449,7 @@ export function PaymentsHistoryPage({
               </Fact>
             </dl>
           </Card>
-        </div>
+        </Modal>
       )}
     </div>
   );
