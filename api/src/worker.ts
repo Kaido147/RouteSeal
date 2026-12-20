@@ -1,4 +1,4 @@
-import { createApiApp } from './app.ts';
+import { createApiApp, extractSafeErrorDiagnostics } from './app.ts';
 import { ConfigValidationError, parseApiConfig, type ApiEnvInput } from './config.ts';
 import { NeonDataStore } from './db/repository.ts';
 
@@ -24,12 +24,20 @@ const worker: ExportedHandler<WorkerEnv> = {
         const app = createApiApp({ config, store });
         return await app.fetch(request, env, ctx);
       } catch (err) {
+        const requestId = request.headers.get('cf-ray') ?? globalThis.crypto.randomUUID();
         if (err instanceof ConfigValidationError) {
+          console.error('[worker:config-error]', {
+            requestId,
+            path: url.pathname,
+            method: request.method,
+            message: err.message,
+          });
           return new Response(
             JSON.stringify({
               error: {
                 code: 'CONFIGURATION_ERROR',
                 message: err.message,
+                requestId,
               },
             }),
             {
@@ -38,11 +46,20 @@ const worker: ExportedHandler<WorkerEnv> = {
             },
           );
         }
+        console.error(
+          '[worker:error]',
+          extractSafeErrorDiagnostics(err, {
+            path: url.pathname,
+            method: request.method,
+            requestId,
+          }),
+        );
         return new Response(
           JSON.stringify({
             error: {
               code: 'INTERNAL_ERROR',
               message: 'Unexpected Worker runtime error.',
+              requestId,
             },
           }),
           {

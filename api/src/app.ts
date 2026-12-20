@@ -156,6 +156,46 @@ function formatZodIssues(err: z.ZodError): string {
   return err.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ');
 }
 
+function scrubSensitiveText(raw: string): string {
+  return raw
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[redacted]')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [redacted]')
+    .replace(/\bS[A-Z2-7]{55}\b/g, '[redacted-secret-key]')
+    .slice(0, 300);
+}
+
+export function extractSafeErrorDiagnostics(
+  err: unknown,
+  meta: { path: string; method: string; requestId: string },
+): Record<string, unknown> {
+  const rec =
+    typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : {};
+  const readStr = (key: string): string | undefined => {
+    const v = rec[key];
+    return typeof v === 'string' && v.trim().length > 0
+      ? scrubSensitiveText(v.trim())
+      : undefined;
+  };
+
+  return {
+    requestId: meta.requestId,
+    path: meta.path,
+    method: meta.method,
+    name: err instanceof Error ? err.name : typeof err,
+    pgCode: readStr('code'),
+    pgSeverity: readStr('severity'),
+    pgDetail: readStr('detail'),
+    pgHint: readStr('hint'),
+    pgTable: readStr('table'),
+    pgColumn: readStr('column'),
+    pgConstraint: readStr('constraint'),
+    message:
+      err instanceof Error && err.message
+        ? scrubSensitiveText(err.message)
+        : undefined,
+  };
+}
+
 export interface CreateApiAppDeps {
   config: ApiConfig;
   store: DataStore;
@@ -203,11 +243,19 @@ export function createApiApp(deps: CreateApiAppDeps): Hono<{ Variables: AuthVari
         400,
       );
     }
+    const requestId = c.req.header('cf-ray') ?? globalThis.crypto.randomUUID();
+    const diagnostics = extractSafeErrorDiagnostics(err, {
+      path: c.req.path,
+      method: c.req.method,
+      requestId,
+    });
+    console.error('[api:error]', diagnostics);
     return c.json(
       {
         error: {
           code: 'INTERNAL_ERROR',
           message: 'An unexpected server error occurred.',
+          requestId,
         },
       },
       500,
@@ -219,8 +267,10 @@ export function createApiApp(deps: CreateApiAppDeps): Hono<{ Variables: AuthVari
   // -------------------------------------------------------------------------
   app.get('/api/health', (c) => {
     return c.json({
+      ok: true,
       status: 'ok',
       service: 'routeseal-api',
+      timestamp: new Date().toISOString(),
       testnetOnly: true,
       networkPassphrase: config.stellarNetworkPassphrase,
       contractId: config.routesealContractId,
@@ -283,7 +333,7 @@ export function createApiApp(deps: CreateApiAppDeps): Hono<{ Variables: AuthVari
   app.get('/api/contacts', requireAuth, async (c) => {
     const authUser = c.get('authUser')!;
     const kindParam = c.req.query('kind');
-    const search = c.req.query('search');
+    const search = c.req.query('search') ?? c.req.query('q');
 
     if (kindParam && kindParam !== 'supplier' && kindParam !== 'buyer') {
       return c.json(
@@ -357,7 +407,7 @@ export function createApiApp(deps: CreateApiAppDeps): Hono<{ Variables: AuthVari
   app.get('/api/invoices', requireAuth, async (c) => {
     const authUser = c.get('authUser')!;
     const statusParam = c.req.query('status');
-    const search = c.req.query('search');
+    const search = c.req.query('search') ?? c.req.query('q');
     const validStatuses = new Set([
       'draft',
       'sent',
@@ -636,8 +686,10 @@ export function createApiApp(deps: CreateApiAppDeps): Hono<{ Variables: AuthVari
   // -------------------------------------------------------------------------
   app.get('/api/payments', requireAuth, async (c) => {
     const authUser = c.get('authUser')!;
-    const txStateParam = c.req.query('txState');
-    const search = c.req.query('search');
+    const txStateParam = c.req.query('txState') ?? c.req.query('status');
+    const search = c.req.query('search') ?? c.req.query('q');
+    const from = c.req.query('from');
+    const to = c.req.query('to');
     const validTxStates = new Set([
       'submitted',
       'pending_confirmation',
@@ -651,20 +703,30 @@ export function createApiApp(deps: CreateApiAppDeps): Hono<{ Variables: AuthVari
       );
     }
 
-    const payments = await store.listOwnerPayments(authUser.userId, {
-      txState: txStateParam as
-        | 'submitted'
-        | 'pending_confirmation'
-        | 'verified_settlement'
-        | 'unknown'
-        | undefined,
-      search: search ?? undefined,
-    });
+    const [payments, profile] = await Promise.all([
+      store.listOwnerPayments(authUser.userId, {
+        txState: txStateParam as
+          | 'submitted'
+          | 'pending_confirmation'
+          | 'verified_settlement'
+          | 'unknown'
+          | undefined,
+        search: search ?? undefined,
+        from: from ?? undefined,
+        to: to ?? undefined,
+      }),
+      store.getProfile(authUser.userId),
+    ]);
+
+    const rpcRetentionNotice =
+      'Workspace payment history is a non-authoritative cache synced on demand within Stellar Testnet RPC ~7-day retention. Verify individual receipts independently at /verify/:mandateId.';
 
     return c.json({
       payments,
-      retentionNotice:
-        'Workspace payment history is a non-authoritative cache synced on demand within Stellar Testnet RPC ~7-day retention. Verify individual receipts independently at /verify/:mandateId.',
+      lastSyncedLedger: profile?.lastSyncedLedger ?? null,
+      gapDetected: false,
+      rpcRetentionNotice,
+      retentionNotice: rpcRetentionNotice,
     });
   });
 

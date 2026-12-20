@@ -178,6 +178,35 @@ function sumAtomic(values: string[]): string {
   return total.toString(10);
 }
 
+function filterPaymentsByDateRange(
+  payments: PaymentCacheRecord[],
+  filter?: ListPaymentsFilter,
+): PaymentCacheRecord[] {
+  let out = payments;
+  if (filter?.from && filter.from.trim().length > 0) {
+    const fromMs = Date.parse(filter.from.trim());
+    if (Number.isFinite(fromMs)) {
+      out = out.filter((p) => {
+        const ts = p.settledAt !== null ? p.settledAt * 1000 : Date.parse(p.verifiedAt);
+        return Number.isFinite(ts) && ts >= fromMs;
+      });
+    }
+  }
+  if (filter?.to && filter.to.trim().length > 0) {
+    const rawTo = filter.to.trim();
+    const toMs = /^\d{4}-\d{2}-\d{2}$/.test(rawTo)
+      ? Date.parse(`${rawTo}T23:59:59.999Z`)
+      : Date.parse(rawTo);
+    if (Number.isFinite(toMs)) {
+      out = out.filter((p) => {
+        const ts = p.settledAt !== null ? p.settledAt * 1000 : Date.parse(p.verifiedAt);
+        return Number.isFinite(ts) && ts <= toMs;
+      });
+    }
+  }
+  return out;
+}
+
 function buildDashboardSummary(
   profile: BusinessProfile | null,
   contactsCount: number,
@@ -216,6 +245,7 @@ function buildDashboardSummary(
 
   let verifiedPayments = 0;
   let pendingPayments = 0;
+  let pendingConfirmations = 0;
   const settledAmounts: string[] = [];
 
   for (const p of payments) {
@@ -224,14 +254,23 @@ function buildDashboardSummary(
       settledAmounts.push(p.amountAtomic);
     } else if (p.txState === 'submitted' || p.txState === 'pending_confirmation') {
       pendingPayments++;
+      if (p.txState === 'pending_confirmation') {
+        pendingConfirmations++;
+      }
     }
   }
 
   return {
+    profile,
     profileConfigured: profile !== null,
     linkedWalletAddress: profile?.linkedWalletAddress ?? null,
     merchantIdHex: profile?.merchantIdHex ?? null,
     lastSyncedLedger: profile?.lastSyncedLedger ?? null,
+    totalInvoices: invoices.length,
+    openInvoices: sentInvoices + approvedInvoices,
+    settledInvoices,
+    verifiedSettlements: verifiedPayments,
+    pendingConfirmations,
     counts: {
       contacts: contactsCount,
       draftInvoices,
@@ -273,7 +312,7 @@ export class NeonDataStore implements DataStore {
         SELECT owner_user_id, business_name, display_email, linked_wallet_address,
                merchant_id_hex, last_synced_ledger, created_at, updated_at
         FROM business_profiles
-        WHERE owner_user_id = ${userId}
+        WHERE owner_user_id = ${userId}::text
         LIMIT 1
       `,
     ]);
@@ -293,7 +332,11 @@ export class NeonDataStore implements DataStore {
         INSERT INTO business_profiles (
           owner_user_id, business_name, display_email, linked_wallet_address, merchant_id_hex
         ) VALUES (
-          ${userId}, ${input.businessName}, ${displayEmail}, ${linkedWallet}, ${merchantIdHex}
+          ${userId}::text,
+          ${input.businessName}::text,
+          ${displayEmail}::text,
+          ${linkedWallet}::text,
+          ${merchantIdHex}::text
         )
         ON CONFLICT (owner_user_id) DO UPDATE SET
           business_name = EXCLUDED.business_name,
@@ -312,9 +355,9 @@ export class NeonDataStore implements DataStore {
     await withUserHttpTx(this.databaseUrl, userId, (sql) => [
       sql`
         UPDATE business_profiles
-        SET last_synced_ledger = GREATEST(COALESCE(last_synced_ledger, 0), ${ledger}),
+        SET last_synced_ledger = GREATEST(COALESCE(last_synced_ledger, 0), ${ledger}::integer),
             updated_at = now()
-        WHERE owner_user_id = ${userId}
+        WHERE owner_user_id = ${userId}::text
       `,
     ]);
   }
@@ -325,6 +368,7 @@ export class NeonDataStore implements DataStore {
         SELECT id, owner_user_id, kind, display_name, email, wallet_address,
                merchant_id_hex, notes, created_at, updated_at
         FROM contacts
+        WHERE owner_user_id = ${userId}::text
         ORDER BY created_at DESC
       `,
     ]);
@@ -364,13 +408,13 @@ export class NeonDataStore implements DataStore {
         INSERT INTO contacts (
           owner_user_id, kind, display_name, email, wallet_address, merchant_id_hex, notes
         ) VALUES (
-          ${userId},
-          ${input.kind},
-          ${input.displayName},
-          ${input.email ?? null},
-          ${input.walletAddress ?? null},
-          ${input.merchantIdHex ?? null},
-          ${input.notes ?? null}
+          ${userId}::text,
+          ${input.kind}::text,
+          ${input.displayName}::text,
+          ${input.email ?? null}::text,
+          ${input.walletAddress ?? null}::text,
+          ${input.merchantIdHex ?? null}::text,
+          ${input.notes ?? null}::text
         )
         RETURNING id, owner_user_id, kind, display_name, email, wallet_address,
                   merchant_id_hex, notes, created_at, updated_at
@@ -399,12 +443,12 @@ export class NeonDataStore implements DataStore {
     const [rows] = await withUserHttpTx(this.databaseUrl, userId, (sql) => [
       sql`
         UPDATE contacts
-        SET kind = ${kind},
-            display_name = ${displayName},
-            email = ${email},
-            wallet_address = ${walletAddress},
-            merchant_id_hex = ${merchantIdHex},
-            notes = ${notes},
+        SET kind = ${kind}::text,
+            display_name = ${displayName}::text,
+            email = ${email}::text,
+            wallet_address = ${walletAddress}::text,
+            merchant_id_hex = ${merchantIdHex}::text,
+            notes = ${notes}::text,
             updated_at = now()
         WHERE id = ${id}::uuid
         RETURNING id, owner_user_id, kind, display_name, email, wallet_address,
@@ -434,6 +478,7 @@ export class NeonDataStore implements DataStore {
                route_version, asset_contract, amount_atomic, memo, internal_notes,
                expires_at, status, mandate_id_hex, created_at, updated_at
         FROM invoices
+        WHERE owner_user_id = ${userId}::text
         ORDER BY created_at DESC
       `,
     ]);
@@ -481,24 +526,24 @@ export class NeonDataStore implements DataStore {
           buyer_address, expected_recipient, route_version, asset_contract, amount_atomic,
           memo, internal_notes, expires_at, status
         ) VALUES (
-          ${userId},
-          ${input.requestId},
+          ${userId}::text,
+          ${input.requestId}::text,
           ${input.contactId}::uuid,
-          ${input.merchantIdHex},
-          ${input.supplierBusinessName},
-          ${input.supplierInvoiceId},
-          ${input.normalizedInvoiceId},
-          ${input.invoiceKeyHex},
-          ${input.invoiceDigestHex},
-          ${input.buyerAddress},
-          ${input.expectedRecipient},
-          ${input.routeVersion},
-          ${input.assetContract},
-          ${input.amountAtomic},
-          ${input.memo},
-          ${input.internalNotes},
-          ${input.expiresAt},
-          ${input.status}
+          ${input.merchantIdHex}::text,
+          ${input.supplierBusinessName}::text,
+          ${input.supplierInvoiceId}::text,
+          ${input.normalizedInvoiceId}::text,
+          ${input.invoiceKeyHex}::text,
+          ${input.invoiceDigestHex}::text,
+          ${input.buyerAddress}::text,
+          ${input.expectedRecipient}::text,
+          ${input.routeVersion}::integer,
+          ${input.assetContract}::text,
+          ${input.amountAtomic}::text,
+          ${input.memo}::text,
+          ${input.internalNotes}::text,
+          ${input.expiresAt}::bigint,
+          ${input.status}::text
         )
         RETURNING id, owner_user_id, request_id, contact_id, merchant_id_hex,
                   supplier_business_name, supplier_invoice_id, normalized_invoice_id,
@@ -538,19 +583,19 @@ export class NeonDataStore implements DataStore {
       sql`
         UPDATE invoices
         SET contact_id = ${contactId}::uuid,
-            supplier_business_name = ${supplierBusinessName},
-            supplier_invoice_id = ${supplierInvoiceId},
-            normalized_invoice_id = ${normalizedInvoiceId},
-            invoice_key_hex = ${invoiceKeyHex},
-            invoice_digest_hex = ${invoiceDigestHex},
-            buyer_address = ${buyerAddress},
-            expected_recipient = ${expectedRecipient},
-            route_version = ${routeVersion},
-            amount_atomic = ${amountAtomic},
-            memo = ${memo},
-            internal_notes = ${internalNotes},
-            expires_at = ${expiresAt},
-            status = ${status},
+            supplier_business_name = ${supplierBusinessName}::text,
+            supplier_invoice_id = ${supplierInvoiceId}::text,
+            normalized_invoice_id = ${normalizedInvoiceId}::text,
+            invoice_key_hex = ${invoiceKeyHex}::text,
+            invoice_digest_hex = ${invoiceDigestHex}::text,
+            buyer_address = ${buyerAddress}::text,
+            expected_recipient = ${expectedRecipient}::text,
+            route_version = ${routeVersion}::integer,
+            amount_atomic = ${amountAtomic}::text,
+            memo = ${memo}::text,
+            internal_notes = ${internalNotes}::text,
+            expires_at = ${expiresAt}::bigint,
+            status = ${status}::text,
             updated_at = now()
         WHERE id = ${id}::uuid
         RETURNING id, owner_user_id, request_id, contact_id, merchant_id_hex,
@@ -584,7 +629,7 @@ export class NeonDataStore implements DataStore {
 
   async getPublicPaymentRequest(requestId: string): Promise<PublicPaymentRequest | null> {
     const [rows] = await withScopedSystemHttpTx(this.databaseUrl, (sql) => [
-      sql`SELECT * FROM get_public_payment_request(${requestId})`,
+      sql`SELECT * FROM get_public_payment_request(${requestId}::text)`,
     ]);
     return rows.length > 0 ? projectPublicPaymentRequest(rows[0]) : null;
   }
@@ -599,21 +644,21 @@ export class NeonDataStore implements DataStore {
           invoice_digest_hex, onchain_status, tx_hash, tx_state,
           created_ledger, settled_ledger, settled_at, verified_at
         ) VALUES (
-          ${input.mandateIdHex},
-          ${input.merchantIdHex},
-          ${input.buyerAddress},
-          ${input.recipientAddress},
-          ${input.assetContract},
-          ${input.amountAtomic},
-          ${input.routeVersion},
-          ${input.invoiceKeyHex},
-          ${input.invoiceDigestHex},
-          ${input.onchainStatus},
-          ${input.txHash},
-          ${input.txState},
-          ${input.createdLedger},
-          ${input.settledLedger},
-          ${input.settledAt},
+          ${input.mandateIdHex}::text,
+          ${input.merchantIdHex}::text,
+          ${input.buyerAddress}::text,
+          ${input.recipientAddress}::text,
+          ${input.assetContract}::text,
+          ${input.amountAtomic}::text,
+          ${input.routeVersion}::integer,
+          ${input.invoiceKeyHex}::text,
+          ${input.invoiceDigestHex}::text,
+          ${input.onchainStatus}::text,
+          ${input.txHash}::text,
+          ${input.txState}::text,
+          ${input.createdLedger}::integer,
+          ${input.settledLedger}::integer,
+          ${input.settledAt}::bigint,
           ${verifiedAt}::timestamptz
         )
         ON CONFLICT (mandate_id_hex) DO UPDATE SET
@@ -651,16 +696,22 @@ export class NeonDataStore implements DataStore {
         FROM payments_cache AS pc
         WHERE EXISTS (
           SELECT 1 FROM business_profiles AS bp
-          WHERE (bp.merchant_id_hex IS NOT NULL AND bp.merchant_id_hex = pc.merchant_id_hex)
-             OR (bp.linked_wallet_address IS NOT NULL AND (
-                  bp.linked_wallet_address = pc.buyer_address
-               OR bp.linked_wallet_address = pc.recipient_address
-             ))
+          WHERE bp.owner_user_id = ${userId}::text
+            AND (
+              (bp.merchant_id_hex IS NOT NULL AND bp.merchant_id_hex = pc.merchant_id_hex)
+              OR (bp.linked_wallet_address IS NOT NULL AND (
+                    bp.linked_wallet_address = pc.buyer_address
+                 OR bp.linked_wallet_address = pc.recipient_address
+              ))
+            )
         )
         OR EXISTS (
           SELECT 1 FROM invoices AS i
-          WHERE i.mandate_id_hex = pc.mandate_id_hex
-             OR (i.merchant_id_hex = pc.merchant_id_hex AND i.invoice_key_hex = pc.invoice_key_hex)
+          WHERE i.owner_user_id = ${userId}::text
+            AND (
+              i.mandate_id_hex = pc.mandate_id_hex
+              OR (i.merchant_id_hex = pc.merchant_id_hex AND i.invoice_key_hex = pc.invoice_key_hex)
+            )
         )
         ORDER BY pc.settled_ledger DESC NULLS LAST, pc.updated_at DESC
       `,
@@ -681,6 +732,7 @@ export class NeonDataStore implements DataStore {
           (p.txHash?.toLowerCase().includes(q) ?? false),
       );
     }
+    payments = filterPaymentsByDateRange(payments, filter);
     return payments;
   }
 
@@ -692,7 +744,7 @@ export class NeonDataStore implements DataStore {
                invoice_digest_hex, onchain_status, tx_hash, tx_state,
                created_ledger, settled_ledger, settled_at, verified_at, updated_at
         FROM payments_cache
-        WHERE mandate_id_hex = ${mandateIdHex}
+        WHERE mandate_id_hex = ${mandateIdHex}::text
         LIMIT 1
       `,
     ]);
@@ -707,16 +759,16 @@ export class NeonDataStore implements DataStore {
             tx_hash, owner_user_id, invoice_id, request_id, mandate_id_hex,
             action, tx_state, ledger, error_code, error_message, verified_at
           ) VALUES (
-            ${input.txHash},
-            ${input.ownerUserId},
+            ${input.txHash}::text,
+            ${input.ownerUserId}::text,
             ${input.invoiceId ?? null}::uuid,
-            ${input.requestId ?? null},
-            ${input.mandateIdHex ?? null},
-            ${input.action},
-            ${input.txState},
-            ${input.ledger ?? null},
-            ${input.errorCode ?? null},
-            ${input.errorMessage ?? null},
+            ${input.requestId ?? null}::text,
+            ${input.mandateIdHex ?? null}::text,
+            ${input.action}::text,
+            ${input.txState}::text,
+            ${input.ledger ?? null}::integer,
+            ${input.errorCode ?? null}::text,
+            ${input.errorMessage ?? null}::text,
             ${input.verifiedAt ?? null}::timestamptz
           )
           ON CONFLICT (tx_hash) DO UPDATE SET
@@ -740,14 +792,14 @@ export class NeonDataStore implements DataStore {
     await withScopedSystemHttpTx(this.databaseUrl, (sql) => [
       sql`
         SELECT record_guest_tx_submission(
-          ${input.txHash},
-          ${input.requestId},
-          ${input.mandateIdHex ?? null},
-          ${input.action},
-          ${input.txState},
-          ${input.ledger ?? null},
-          ${input.errorCode ?? null},
-          ${input.errorMessage ?? null},
+          ${input.txHash}::text,
+          ${input.requestId}::text,
+          ${input.mandateIdHex ?? null}::text,
+          ${input.action}::text,
+          ${input.txState}::text,
+          ${input.ledger ?? null}::integer,
+          ${input.errorCode ?? null}::text,
+          ${input.errorMessage ?? null}::text,
           ${input.verifiedAt ?? null}::timestamptz
         )
       `,
@@ -775,6 +827,7 @@ export class NeonDataStore implements DataStore {
         SELECT tx_hash, owner_user_id, invoice_id, request_id, mandate_id_hex,
                action, tx_state, ledger, error_code, error_message, created_at, verified_at
         FROM tx_submissions
+        WHERE owner_user_id = ${userId}::text
         ORDER BY created_at DESC
         LIMIT 100
       `,
@@ -790,11 +843,11 @@ export class NeonDataStore implements DataStore {
         sql`
           SELECT matched_invoice_id, updated_status
           FROM apply_verified_invoice_sync(
-            ${input.requestId},
-            ${input.merchantIdHex},
-            ${input.invoiceKeyHex},
-            ${input.mandateIdHex},
-            ${input.newStatus}
+            ${input.requestId}::text,
+            ${input.merchantIdHex}::text,
+            ${input.invoiceKeyHex}::text,
+            ${input.mandateIdHex}::text,
+            ${input.newStatus}::text
           )
         `,
       ]);
@@ -815,13 +868,14 @@ export class NeonDataStore implements DataStore {
     const [rows] = await withUserHttpTx(this.databaseUrl, input.ownerUserId, (sql) => [
       sql`
         UPDATE invoices
-        SET status = ${input.newStatus},
-            mandate_id_hex = ${input.mandateIdHex},
+        SET status = ${input.newStatus}::text,
+            mandate_id_hex = ${input.mandateIdHex}::text,
             updated_at = now()
-        WHERE status <> 'draft'
-          AND merchant_id_hex = ${input.merchantIdHex}
-          AND invoice_key_hex = ${input.invoiceKeyHex}
-          AND (mandate_id_hex IS NULL OR mandate_id_hex = ${input.mandateIdHex})
+        WHERE owner_user_id = ${input.ownerUserId}::text
+          AND status <> 'draft'
+          AND merchant_id_hex = ${input.merchantIdHex}::text
+          AND invoice_key_hex = ${input.invoiceKeyHex}::text
+          AND (mandate_id_hex IS NULL OR mandate_id_hex = ${input.mandateIdHex}::text)
         RETURNING id, status
       `,
     ]);
@@ -845,10 +899,10 @@ export class NeonDataStore implements DataStore {
           SELECT owner_user_id, business_name, display_email, linked_wallet_address,
                  merchant_id_hex, last_synced_ledger, created_at, updated_at
           FROM business_profiles
-          WHERE owner_user_id = ${userId}
+          WHERE owner_user_id = ${userId}::text
           LIMIT 1
         `,
-        sql`SELECT COUNT(*)::int AS count FROM contacts`,
+        sql`SELECT COUNT(*)::int AS count FROM contacts WHERE owner_user_id = ${userId}::text`,
         sql`
           SELECT id, owner_user_id, request_id, contact_id, merchant_id_hex,
                  supplier_business_name, supplier_invoice_id, normalized_invoice_id,
@@ -856,6 +910,7 @@ export class NeonDataStore implements DataStore {
                  route_version, asset_contract, amount_atomic, memo, internal_notes,
                  expires_at, status, mandate_id_hex, created_at, updated_at
           FROM invoices
+          WHERE owner_user_id = ${userId}::text
           ORDER BY created_at DESC
         `,
         sql`
@@ -867,16 +922,22 @@ export class NeonDataStore implements DataStore {
           FROM payments_cache AS pc
           WHERE EXISTS (
             SELECT 1 FROM business_profiles AS bp
-            WHERE (bp.merchant_id_hex IS NOT NULL AND bp.merchant_id_hex = pc.merchant_id_hex)
-               OR (bp.linked_wallet_address IS NOT NULL AND (
-                    bp.linked_wallet_address = pc.buyer_address
-                 OR bp.linked_wallet_address = pc.recipient_address
-               ))
+            WHERE bp.owner_user_id = ${userId}::text
+              AND (
+                (bp.merchant_id_hex IS NOT NULL AND bp.merchant_id_hex = pc.merchant_id_hex)
+                OR (bp.linked_wallet_address IS NOT NULL AND (
+                      bp.linked_wallet_address = pc.buyer_address
+                   OR bp.linked_wallet_address = pc.recipient_address
+                ))
+              )
           )
           OR EXISTS (
             SELECT 1 FROM invoices AS i
-            WHERE i.mandate_id_hex = pc.mandate_id_hex
-               OR (i.merchant_id_hex = pc.merchant_id_hex AND i.invoice_key_hex = pc.invoice_key_hex)
+            WHERE i.owner_user_id = ${userId}::text
+              AND (
+                i.mandate_id_hex = pc.mandate_id_hex
+                OR (i.merchant_id_hex = pc.merchant_id_hex AND i.invoice_key_hex = pc.invoice_key_hex)
+              )
           )
           ORDER BY pc.settled_ledger DESC NULLS LAST, pc.updated_at DESC
         `,
@@ -1210,6 +1271,7 @@ export class InMemoryDevStore implements DataStore {
           (p.txHash?.toLowerCase().includes(q) ?? false),
       );
     }
+    list = filterPaymentsByDateRange(list, filter);
     return list.map((p) => ({ ...p }));
   }
 

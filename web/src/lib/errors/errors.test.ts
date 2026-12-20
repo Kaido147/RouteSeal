@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ApiClientError } from '../api/client.ts';
 import { InvoiceValidationError } from '../invoice/index.ts';
 import {
   CONTRACT_ERROR_CATALOG,
@@ -157,5 +158,51 @@ describe('mapRouteSealError (DEC-14 & PRD §10.2)', () => {
     const mappedInv = mapRouteSealError(invErr);
     expect(mappedInv.layer).toBe('validation');
     expect(mappedInv.prdCode).toBe('ERR_INVALID_AMOUNT');
+  });
+
+  it('maps ApiClientError 5xx and 4xx cleanly as Workspace API Error without blaming Stellar Testnet', () => {
+    const serverErr = new ApiClientError(
+      500,
+      'INTERNAL_ERROR',
+      'An unexpected server error occurred.',
+      'cf-ray-999',
+    );
+    const mappedServer = mapRouteSealError(serverErr);
+    expect(mappedServer.layer).toBe('api');
+    expect(mappedServer.prdCode).toBe('ERR_API_UNAVAILABLE');
+    expect(mappedServer.title).toBe('Workspace API Error');
+    expect(mappedServer.message).toBe('An unexpected server error occurred.');
+    expect(mappedServer.message).not.toMatch(/Stellar Testnet/i);
+    expect(mappedServer.technicalDetails).toContain('HTTP 500');
+    expect(mappedServer.technicalDetails).toContain('INTERNAL_ERROR');
+    expect(mappedServer.technicalDetails).toContain('cf-ray-999');
+
+    const badReqErr = new ApiClientError(
+      400,
+      'VALIDATION_ERROR',
+      'businessName: String must contain at least 1 character(s)',
+    );
+    const mappedBadReq = mapRouteSealError(badReqErr);
+    expect(mappedBadReq.layer).toBe('api');
+    expect(mappedBadReq.prdCode).toBe('ERR_API_REQUEST');
+    expect(mappedBadReq.title).toBe('Workspace API Error');
+    expect(mappedBadReq.message).toContain('businessName');
+    expect(mappedBadReq.message).not.toMatch(/Stellar Testnet/i);
+
+    const unauthErr = new ApiClientError(401, 'UNAUTHORIZED', 'Token expired');
+    const mappedUnauth = mapRouteSealError(unauthErr);
+    expect(mappedUnauth.layer).toBe('api');
+    expect(mappedUnauth.prdCode).toBe('ERR_API_UNAUTHORIZED');
+    expect(mappedUnauth.title).toBe('Workspace Session Expired');
+
+    const plainApiErr = {
+      status: 503,
+      code: 'CONFIGURATION_ERROR',
+      message: 'DATABASE_URL is required in deployed/Postgres mode.',
+    };
+    const mappedPlain = mapRouteSealError(plainApiErr);
+    expect(mappedPlain.layer).toBe('api');
+    expect(mappedPlain.title).toBe('Workspace API Error');
+    expect(mappedPlain.message).not.toMatch(/Stellar Testnet/i);
   });
 });

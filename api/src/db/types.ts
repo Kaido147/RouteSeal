@@ -233,10 +233,16 @@ export interface ApplyVerifiedInvoiceSyncResult {
 }
 
 export interface DashboardSummary {
+  profile: BusinessProfile | null;
   profileConfigured: boolean;
   linkedWalletAddress: string | null;
   merchantIdHex: string | null;
   lastSyncedLedger: number | null;
+  totalInvoices: number;
+  openInvoices: number;
+  settledInvoices: number;
+  verifiedSettlements: number;
+  pendingConfirmations: number;
   counts: {
     contacts: number;
     draftInvoices: number;
@@ -268,6 +274,8 @@ export interface ListInvoicesFilter {
 export interface ListPaymentsFilter {
   txState?: TxState;
   search?: string;
+  from?: string;
+  to?: string;
 }
 
 export interface DataStore {

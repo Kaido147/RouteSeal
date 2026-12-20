@@ -103,6 +103,7 @@ export interface PaymentRequestPayload {
 }
 
 export type ErrorLayer =
+  | 'api'
   | 'contract-error'
   | 'host-auth'
   | 'sac-transfer'

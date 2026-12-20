@@ -159,4 +159,180 @@ describe('Track A Typed API Client', () => {
     await expect(api.getDashboard()).rejects.toBeInstanceOf(ApiClientError);
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
+
+  it('unwraps real Hono API envelope shapes and nested { error: { code, message, requestId } } responses', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+
+    // 1. GET /api/dashboard -> { summary: { ... } }
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        summary: {
+          profile: {
+            ownerUserId: 'usr_1',
+            businessName: 'Northwind Freight',
+            linkedWalletAddress: null,
+            merchantIdHex: null,
+            lastSyncedLedger: 500150,
+            createdAt: '2026-12-20T00:00:00Z',
+            updatedAt: '2026-12-20T00:00:00Z',
+          },
+          profileConfigured: true,
+          lastSyncedLedger: 500150,
+          counts: {
+            contacts: 2,
+            draftInvoices: 1,
+            sentInvoices: 2,
+            approvedInvoices: 1,
+            settledInvoices: 3,
+            outdatedRouteInvoices: 0,
+            verifiedPayments: 3,
+            pendingPayments: 1,
+          },
+          recentPayments: [],
+        },
+      }),
+    );
+
+    // 2. GET /api/profile -> { profile: null, identityLayers: {...} }
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ profile: null, identityLayers: { notice: 'Separate layers' } }),
+    );
+
+    // 3. GET /api/contacts -> { contacts: [...] }
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        contacts: [
+          {
+            id: 'c-1',
+            kind: 'buyer',
+            displayName: 'Acme Buyer',
+            email: null,
+            walletAddress: null,
+            merchantIdHex: null,
+            notes: null,
+            createdAt: '2026-12-20T00:00:00Z',
+            updatedAt: '2026-12-20T00:00:00Z',
+          },
+        ],
+      }),
+    );
+
+    // 4. GET /api/invoices -> { invoices: [...] }
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        invoices: [
+          {
+            id: 'inv-1',
+            requestId: 'req-123',
+            contactId: null,
+            merchantIdHex: 'a'.repeat(64),
+            supplierInvoiceId: 'INV-1',
+            normalizedInvoiceId: 'INV-1',
+            invoiceKeyHex: 'b'.repeat(64),
+            invoiceDigestHex: 'c'.repeat(64),
+            buyerAddress: 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7',
+            expectedRecipient: 'GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI',
+            assetContract: 'CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ',
+            amountAtomic: '10000000',
+            memo: null,
+            expiresAt: 1893456000,
+            status: 'sent',
+            mandateIdHex: null,
+            createdAt: '2026-12-20T00:00:00Z',
+            updatedAt: '2026-12-20T00:00:00Z',
+          },
+        ],
+      }),
+    );
+
+    // 5. GET /api/payments -> { payments: [...], lastSyncedLedger, gapDetected, rpcRetentionNotice }
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        payments: [
+          {
+            mandateIdHex: 'e'.repeat(64),
+            merchantIdHex: 'a'.repeat(64),
+            buyerAddress: 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7',
+            recipientAddress: 'GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI',
+            assetContract: 'CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ',
+            amountAtomic: '10000000',
+            txHash: 'd'.repeat(64),
+            onchainStatus: 'Settled',
+            txState: 'verified_settlement',
+            createdLedger: 500100,
+            settledLedger: 500150,
+            verifiedAt: '2026-12-20T00:00:00Z',
+          },
+        ],
+        lastSyncedLedger: 500150,
+        gapDetected: false,
+        rpcRetentionNotice: '7-day retention',
+      }),
+    );
+
+    // 6. GET /api/public/pay/:requestId -> snake_case 14 fields
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        request_id: 'req-snake-123',
+        merchant_id_hex: 'a'.repeat(64),
+        supplier_business_name: 'Northwind',
+        supplier_invoice_id: 'INV-SNAKE',
+        invoice_key_hex: 'b'.repeat(64),
+        invoice_digest_hex: 'c'.repeat(64),
+        buyer_address: 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7',
+        expected_recipient: 'GBZXN7PIRZGNMHGA7MUUUF4GWPY5AYPV6LY4UV2GL6VJGIQRXFDNMADI',
+        asset_contract: 'CAJLHHEAJNT2E4KPN2BQIR5JOSUZECMAMZE6MIDMTH34AQU5MZOJTAWJ',
+        amount_atomic: '10000000',
+        memo: null,
+        expires_at: 1893456000,
+        status: 'sent',
+        mandate_id_hex: null,
+      }),
+    );
+
+    // 7. Nested 500 error envelope
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          error: {
+            code: 'INTERNAL_ERROR',
+            message: 'An unexpected server error occurred.',
+            requestId: 'ray-12345',
+          },
+        },
+        500,
+      ),
+    );
+
+    const api = createApiClient({
+      isDev: false,
+      getAccessToken: async () => 'jwt-token',
+      fetchFn: fetchMock,
+    });
+
+    const dash = await api.getDashboard();
+    expect(dash.profile?.businessName).toBe('Northwind Freight');
+    expect(dash.totalInvoices).toBe(7);
+    expect(dash.openInvoices).toBe(3);
+    expect(dash.settledInvoices).toBe(3);
+    expect(dash.verifiedSettlements).toBe(3);
+    expect(dash.pendingConfirmations).toBe(1);
+
+    expect(await api.getProfile()).toBeNull();
+    expect((await api.listContacts())[0].displayName).toBe('Acme Buyer');
+    expect((await api.listInvoices())[0].supplierInvoiceId).toBe('INV-1');
+    expect((await api.listPayments())[0].txState).toBe('verified_settlement');
+
+    const pub = await api.getPublicPayRequest('req-snake-123');
+    expect(pub.requestId).toBe('req-snake-123');
+    expect(pub.supplierBusinessName).toBe('Northwind');
+
+    await expect(api.getDashboard()).rejects.toMatchObject({
+      name: 'ApiClientError',
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'An unexpected server error occurred.',
+      requestId: 'ray-12345',
+    });
+  });
 });

@@ -1,5 +1,5 @@
 import { generateKeyPair, SignJWT } from 'jose';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApiApp } from './app.ts';
 import type { JwtVerificationKey } from './auth/jwt.ts';
 import {
@@ -338,5 +338,197 @@ describe('api/src/app — Public /pay/:requestId scoping, draft hiding & cross-t
       body: JSON.stringify({ amountAtomic: '10000000' }),
     });
     expect(editLocked.status).toBe(409);
+  });
+
+  it('returns aligned response shapes across dashboard, profile, contacts, invoices, and payments', async () => {
+    const store = new InMemoryDevStore();
+    const app = createApiApp({
+      config: TEST_CONFIG,
+      store,
+      verificationKey: publicKey,
+    });
+    const token = await signUserJwt('aligned-user');
+
+    // Health includes both ok: true and status: 'ok'
+    const healthRes = await app.request('/api/health');
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as Record<string, unknown>;
+    expect(health.ok).toBe(true);
+    expect(health.status).toBe('ok');
+
+    // Empty profile & dashboard for brand-new user
+    const emptyProfileRes = await app.request('/api/profile', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(emptyProfileRes.status).toBe(200);
+    expect(((await emptyProfileRes.json()) as { profile: unknown }).profile).toBeNull();
+
+    const emptyDashRes = await app.request('/api/dashboard', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(emptyDashRes.status).toBe(200);
+    const { summary: emptySummary } = (await emptyDashRes.json()) as {
+      summary: Record<string, unknown>;
+    };
+    expect(emptySummary.profile).toBeNull();
+    expect(emptySummary.profileConfigured).toBe(false);
+    expect(emptySummary.totalInvoices).toBe(0);
+    expect(emptySummary.openInvoices).toBe(0);
+    expect(emptySummary.settledInvoices).toBe(0);
+    expect(emptySummary.verifiedSettlements).toBe(0);
+    expect(emptySummary.pendingConfirmations).toBe(0);
+    expect(emptySummary.recentPayments).toEqual([]);
+    expect(emptySummary.lastSyncedLedger).toBeNull();
+
+    // Populate profile, contact, invoice, and cached payment
+    await app.request('/api/profile', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        businessName: 'Aligned Logistics LLC',
+        linkedWalletAddress: RECIPIENT_G,
+        merchantIdHex: MERCHANT_ID_HEX,
+      }),
+    });
+
+    await app.request('/api/contacts', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'buyer',
+        displayName: 'Acme Corp',
+        walletAddress: BUYER_G,
+      }),
+    });
+
+    await app.request('/api/invoices', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        merchantIdHex: MERCHANT_ID_HEX,
+        supplierInvoiceId: 'INV-ALIGN-01',
+        buyerAddress: BUYER_G,
+        expectedRecipient: RECIPIENT_G,
+        amountAtomic: '100000000',
+        expiresAt: 1893456000,
+        status: 'sent',
+      }),
+    });
+
+    await store.upsertPaymentCache({
+      mandateIdHex: '1'.repeat(64),
+      merchantIdHex: MERCHANT_ID_HEX,
+      buyerAddress: BUYER_G,
+      recipientAddress: RECIPIENT_G,
+      assetContract: DEFAULT_ALLOWED_ASSET_CONTRACT_ID,
+      amountAtomic: '100000000',
+      routeVersion: 1,
+      invoiceKeyHex: '2'.repeat(64),
+      invoiceDigestHex: '3'.repeat(64),
+      onchainStatus: 'Settled',
+      txHash: '4'.repeat(64),
+      txState: 'verified_settlement',
+      createdLedger: 500100,
+      settledLedger: 500150,
+      settledAt: 1797600500,
+    });
+
+    // Dashboard includes profile + top-level metrics + counts
+    const dashRes = await app.request('/api/dashboard', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(dashRes.status).toBe(200);
+    const { summary } = (await dashRes.json()) as {
+      summary: {
+        profile: { businessName: string } | null;
+        totalInvoices: number;
+        openInvoices: number;
+        settledInvoices: number;
+        verifiedSettlements: number;
+        pendingConfirmations: number;
+        counts: { contacts: number; sentInvoices: number; verifiedPayments: number };
+        recentPayments: Array<{ mandateIdHex: string }>;
+      };
+    };
+    expect(summary.profile?.businessName).toBe('Aligned Logistics LLC');
+    expect(summary.totalInvoices).toBe(1);
+    expect(summary.openInvoices).toBe(1);
+    expect(summary.verifiedSettlements).toBe(1);
+    expect(summary.counts.contacts).toBe(1);
+    expect(summary.recentPayments).toHaveLength(1);
+
+    // Payments endpoint supports status & q aliases and returns metadata wrapper
+    const paymentsRes = await app.request(
+      `/api/payments?status=verified_settlement&q=${'1'.repeat(8)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(paymentsRes.status).toBe(200);
+    const paymentsBody = (await paymentsRes.json()) as {
+      payments: unknown[];
+      lastSyncedLedger: number | null;
+      gapDetected: boolean;
+      rpcRetentionNotice: string;
+    };
+    expect(paymentsBody.payments).toHaveLength(1);
+    expect(paymentsBody.gapDetected).toBe(false);
+    expect(paymentsBody.rpcRetentionNotice).toContain('7-day');
+
+    // Invoices endpoint supports ?q= alias
+    const invoicesRes = await app.request('/api/invoices?q=INV-ALIGN', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(invoicesRes.status).toBe(200);
+    expect(((await invoicesRes.json()) as { invoices: unknown[] }).invoices).toHaveLength(1);
+  });
+
+  it('logs sanitized structured DB diagnostics on 500 without leaking DATABASE_URL or tokens', async () => {
+    const failingStore = new InMemoryDevStore();
+    const pgError = Object.assign(
+      new Error(
+        'permission denied for table business_profiles (postgresql://routeseal_app:supersecret@ep-x.neon.tech/neondb)',
+      ),
+      {
+        name: 'NeonDbError',
+        code: '42501',
+        severity: 'ERROR',
+        detail: 'Bearer eyJhbGciOiJFZERTQSJ9.secret.sig',
+      },
+    );
+    failingStore.getDashboardSummary = vi.fn().mockRejectedValueOnce(pgError);
+
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const app = createApiApp({
+        config: TEST_CONFIG,
+        store: failingStore,
+        verificationKey: publicKey,
+      });
+      const token = await signUserJwt('error-user');
+
+      const res = await app.request('/api/dashboard', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(res.status).toBe(500);
+      const body = (await res.json()) as {
+        error: { code: string; message: string; requestId?: string };
+      };
+      expect(body.error.code).toBe('INTERNAL_ERROR');
+      expect(body.error.message).toBe('An unexpected server error occurred.');
+      expect(typeof body.error.requestId).toBe('string');
+      expect(JSON.stringify(body)).not.toContain('supersecret');
+      expect(JSON.stringify(body)).not.toContain('42501');
+
+      expect(consoleSpy).toHaveBeenCalledTimes(1);
+      const [prefix, logged] = consoleSpy.mock.calls[0] as [string, Record<string, unknown>];
+      expect(prefix).toBe('[api:error]');
+      expect(logged.path).toBe('/api/dashboard');
+      expect(logged.method).toBe('GET');
+      expect(logged.pgCode).toBe('42501');
+      expect(logged.requestId).toBe(body.error.requestId);
+      expect(JSON.stringify(logged)).not.toContain('supersecret');
+      expect(JSON.stringify(logged)).not.toContain('eyJhbGciOiJFZERTQSJ9');
+    } finally {
+      consoleSpy.mockRestore();
+    }
   });
 });
