@@ -18,11 +18,30 @@
 -- and supply it only in Cloudflare Worker secrets (`wrangler secret put DATABASE_URL`).
 -- ---------------------------------------------------------------------------
 DO $$
+DECLARE
+    v_rolsuper     BOOLEAN;
+    v_rolbypassrls BOOLEAN;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'routeseal_app') THEN
         CREATE ROLE routeseal_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
     ELSE
-        ALTER ROLE routeseal_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+        BEGIN
+            ALTER ROLE routeseal_app NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+        EXCEPTION
+            WHEN insufficient_privilege THEN
+                -- On Neon Cloud, roles created via Console UI are owned by cloud_admin.
+                -- Allow migration to proceed ONLY if routeseal_app already enforces NOBYPASSRLS & NOSUPERUSER.
+                SELECT rolsuper, rolbypassrls
+                  INTO v_rolsuper, v_rolbypassrls
+                  FROM pg_roles
+                 WHERE rolname = 'routeseal_app';
+                IF v_rolsuper OR v_rolbypassrls THEN
+                    RAISE EXCEPTION
+                        'Role routeseal_app MUST have NOSUPERUSER and NOBYPASSRLS (rolsuper=%, rolbypassrls=%).',
+                        v_rolsuper, v_rolbypassrls;
+                END IF;
+                RAISE NOTICE 'routeseal_app already exists with NOSUPERUSER + NOBYPASSRLS; continuing with grants and FORCE RLS.';
+        END;
     END IF;
 END
 $$;
@@ -37,6 +56,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     payments_cache,
     tx_submissions
 TO routeseal_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO routeseal_app;
 
 -- ---------------------------------------------------------------------------
 -- 2. ENABLE + FORCE ROW LEVEL SECURITY on all 4 tenant tables

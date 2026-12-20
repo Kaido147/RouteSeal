@@ -186,8 +186,13 @@ export function PaymentsHistoryPage({
         {syncResult && (
           <div className={syncResult.gapDetected ? 'warning' : 'success'} role="status">
             <p className="font-semibold">
-              Synced {syncResult.syncedCount} record{syncResult.syncedCount === 1 ? '' : 's'} up to
-              ledger {syncResult.lastSyncedLedger}.
+              Synced {syncResult.syncedCount} record{syncResult.syncedCount === 1 ? '' : 's'}
+              {syncResult.lastSyncedLedger !== null
+                ? ` up to ledger ${syncResult.lastSyncedLedger}`
+                : syncResult.latestLedger !== undefined
+                  ? ` up to ledger ${syncResult.latestLedger}`
+                  : ''}
+              .
             </p>
             <p className="text-xs">{syncResult.retentionNotice}</p>
             {syncResult.gapDetected && (
@@ -335,7 +340,9 @@ export function PaymentsHistoryPage({
                       <span className="font-mono">
                         {payment.settledLedger !== null
                           ? `Settled ledger #${payment.settledLedger}`
-                          : `Created ledger #${payment.createdLedger}`}
+                          : payment.createdLedger !== null
+                            ? `Created ledger #${payment.createdLedger}`
+                            : 'Ledger pending'}
                       </span>{' '}
                       · {new Date(payment.verifiedAt).toLocaleString()}
                     </Fact>
@@ -425,7 +432,9 @@ export function PaymentsHistoryPage({
               <Fact label="Settlement Ledger / Time">
                 {receiptTarget.settledLedger !== null
                   ? `Ledger #${receiptTarget.settledLedger}`
-                  : `Created ledger #${receiptTarget.createdLedger}`}{' '}
+                  : receiptTarget.createdLedger !== null
+                    ? `Created ledger #${receiptTarget.createdLedger}`
+                    : 'Ledger pending'}{' '}
                 ·{' '}
                 {receiptSettledAt
                   ? new Date(receiptSettledAt * 1000).toISOString()

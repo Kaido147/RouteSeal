@@ -100,6 +100,7 @@ export interface SyncTransactionResult {
   txState: TxState;
   onchainStatus: OnChainMandate['status'] | null;
   ledger: number | null;
+  settledLedger: number | null;
   mandateIdHex: string | null;
   payment: PaymentCacheRecord | null;
   invoiceUpdated: boolean;
@@ -360,6 +361,7 @@ export async function syncTransactionByHash(
       txState,
       onchainStatus: null,
       ledger: null,
+      settledLedger: null,
       mandateIdHex: null,
       payment: null,
       invoiceUpdated: false,
@@ -389,6 +391,7 @@ export async function syncTransactionByHash(
       txState: 'unknown',
       onchainStatus: null,
       ledger,
+      settledLedger: null,
       mandateIdHex: null,
       payment: null,
       invoiceUpdated: false,
@@ -413,6 +416,7 @@ export async function syncTransactionByHash(
       txState: 'unknown',
       onchainStatus: null,
       ledger: null,
+      settledLedger: null,
       mandateIdHex: null,
       payment: null,
       invoiceUpdated: false,
@@ -575,6 +579,7 @@ export async function syncTransactionByHash(
     txState,
     onchainStatus: mandate.status,
     ledger: txLedger,
+    settledLedger: payment.settledLedger,
     mandateIdHex: mandate.mandateId,
     payment,
     invoiceUpdated: syncInvoiceResult.matched,

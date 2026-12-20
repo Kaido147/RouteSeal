@@ -1,3 +1,4 @@
+import { ApiClientError } from '../api/client.ts';
 import { InvoiceValidationError } from '../invoice/index.ts';
 import type { ErrorLayer, RouteSealUiError } from '../types.ts';
 
@@ -154,6 +155,7 @@ export const CONTRACT_ERROR_CATALOG: Readonly<Record<number, ContractErrorMetada
 };
 
 const VALID_ERROR_LAYERS: ReadonlySet<ErrorLayer> = new Set([
+  'api',
   'contract-error',
   'host-auth',
   'sac-transfer',
@@ -316,10 +318,49 @@ function isSacFailureSignal(
   return false;
 }
 
+interface ApiErrorLike {
+  readonly status: number;
+  readonly code: string;
+  readonly message: string;
+  readonly requestId?: string;
+}
+
+function extractApiErrorLike(err: unknown): ApiErrorLike | null {
+  if (err instanceof ApiClientError) {
+    return {
+      status: err.status,
+      code: err.code,
+      message: err.message,
+      requestId: err.requestId,
+    };
+  }
+  if (typeof err === 'object' && err !== null) {
+    const rec = err as Record<string, unknown>;
+    if (
+      typeof rec.status === 'number' &&
+      Number.isInteger(rec.status) &&
+      rec.status >= 400 &&
+      rec.status < 600 &&
+      typeof rec.code === 'string' &&
+      rec.code.length > 0 &&
+      typeof rec.message === 'string' &&
+      rec.message.length > 0
+    ) {
+      return {
+        status: rec.status,
+        code: rec.code,
+        message: rec.message,
+        requestId: typeof rec.requestId === 'string' ? rec.requestId : undefined,
+      };
+    }
+  }
+  return null;
+}
+
 /**
  * Maps any Soroban contract error, host Auth trap, Classic SAC transfer error,
- * RPC/storage archival error, wallet error, or client validation error into a
- * structured `RouteSealUiError` implementing DEC-14 and PRD §10.2.
+ * RPC/storage archival error, workspace API error, wallet error, or client validation
+ * error into a structured `RouteSealUiError` implementing DEC-14 and PRD §10.2.
  */
 export function mapRouteSealError(
   err: unknown,
@@ -330,6 +371,50 @@ export function mapRouteSealError(
   }
   if (isRouteSealUiError(err)) {
     return { ...err };
+  }
+
+  const apiErr = extractApiErrorLike(err);
+  if (apiErr) {
+    const detailParts = [`HTTP ${apiErr.status}`, `code=${apiErr.code}`];
+    if (apiErr.requestId) {
+      detailParts.push(`requestId=${apiErr.requestId}`);
+    }
+    detailParts.push(apiErr.message);
+    const apiDetails = detailParts.join(' | ');
+
+    if (apiErr.status === 401 || apiErr.code === 'UNAUTHORIZED') {
+      return {
+        layer: 'api',
+        prdCode: 'ERR_API_UNAUTHORIZED',
+        title: 'Workspace Session Expired',
+        message: apiErr.message || 'Your website session has expired. Please sign in again.',
+        recommendedAction:
+          'Sign in again to continue managing off-chain workspace records. Public /verify/:id proofs remain accessible without login.',
+        technicalDetails: apiDetails,
+      };
+    }
+
+    if (apiErr.status >= 500) {
+      return {
+        layer: 'api',
+        prdCode: 'ERR_API_UNAVAILABLE',
+        title: 'Workspace API Error',
+        message: apiErr.message || `The workspace API returned an unexpected server error (HTTP ${apiErr.status}).`,
+        recommendedAction:
+          'Retry in a moment or inspect the Worker logs using the request ID in Technical details. On-chain proof verification at /verify/:id is unaffected.',
+        technicalDetails: apiDetails,
+      };
+    }
+
+    return {
+      layer: 'api',
+      prdCode: 'ERR_API_REQUEST',
+      title: 'Workspace API Error',
+      message: apiErr.message || `The workspace API rejected the request (HTTP ${apiErr.status}).`,
+      recommendedAction:
+        'Check your input fields or refresh the page and try again.',
+      technicalDetails: apiDetails,
+    };
   }
 
   if (err instanceof InvoiceValidationError) {

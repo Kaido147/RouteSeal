@@ -9,6 +9,7 @@ export type InvoiceStatus =
   | 'sent'
   | 'approved'
   | 'settled'
+  | 'outdated_route'
   | 'expired'
   | 'cancelled';
 
@@ -23,6 +24,7 @@ export interface HealthResponse {
 export interface BusinessProfile {
   readonly ownerUserId: string;
   readonly businessName: string;
+  readonly displayEmail?: string | null;
   readonly linkedWalletAddress: string | null;
   readonly merchantIdHex: string | null;
   readonly lastSyncedLedger: number | null;
@@ -142,12 +144,17 @@ export interface PaymentCacheRecord {
   readonly recipientAddress: string;
   readonly assetContract: string;
   readonly amountAtomic: string;
+  readonly routeVersion?: number | null;
+  readonly invoiceKeyHex?: string;
+  readonly invoiceDigestHex?: string;
   readonly txHash: string | null;
   readonly onchainStatus: string;
   readonly txState: TxState;
-  readonly createdLedger: number;
+  readonly createdLedger: number | null;
   readonly settledLedger: number | null;
+  readonly settledAt?: number | null;
   readonly verifiedAt: string;
+  readonly updatedAt?: string;
 }
 
 export interface PaymentListQuery {
@@ -159,11 +166,29 @@ export interface PaymentListQuery {
 
 export interface DashboardSummary {
   readonly profile: BusinessProfile | null;
+  readonly profileConfigured?: boolean;
+  readonly linkedWalletAddress?: string | null;
+  readonly merchantIdHex?: string | null;
   readonly totalInvoices: number;
   readonly openInvoices: number;
   readonly settledInvoices: number;
   readonly verifiedSettlements: number;
   readonly pendingConfirmations: number;
+  readonly counts?: {
+    readonly contacts: number;
+    readonly draftInvoices: number;
+    readonly sentInvoices: number;
+    readonly approvedInvoices: number;
+    readonly settledInvoices: number;
+    readonly outdatedRouteInvoices: number;
+    readonly verifiedPayments: number;
+    readonly pendingPayments: number;
+  };
+  readonly totals?: {
+    readonly verifiedSettledAtomic: string;
+    readonly pendingApprovedAtomic: string;
+  };
+  readonly recentInvoices?: readonly InvoiceRecord[];
   readonly recentPayments: readonly PaymentCacheRecord[];
   readonly lastSyncedLedger: number | null;
 }
@@ -189,10 +214,11 @@ export interface SyncRefreshRequest {
 
 export interface SyncRefreshResult {
   readonly syncedCount: number;
-  readonly lastSyncedLedger: number;
+  readonly lastSyncedLedger: number | null;
   readonly nextCursor: string | null;
   readonly gapDetected: boolean;
   readonly oldestLedger: number;
+  readonly latestLedger?: number;
   readonly retentionNotice: string;
 }
 

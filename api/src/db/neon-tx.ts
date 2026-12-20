@@ -24,6 +24,31 @@ function assertValidUserId(userId: string): string {
 }
 
 /**
+ * Normalizes a PostgreSQL connection string for Neon's serverless HTTP `/sql` transport.
+ *
+ * Neon Console connection strings often include `channel_binding=require`, which is a
+ * libpq SCRAM-SHA-256-PLUS TCP/TLS handshake option that conflicts with Neon's pooled
+ * (`-pooler`) / HTTP `/sql` proxy on Cloudflare Workers. Stripping `channel_binding`
+ * preserves HTTPS TLS transport and `sslmode=require` while preventing 500 connection errors.
+ */
+export function normalizeNeonHttpDatabaseUrl(databaseUrl: string): string {
+  const trimmed = databaseUrl.trim();
+  try {
+    const schemeMatch = /^(postgres(?:ql)?):\/\//i.exec(trimmed);
+    if (!schemeMatch) return trimmed;
+    const scheme = schemeMatch[1].toLowerCase();
+    const httpShadow = new URL(`http://${trimmed.slice(schemeMatch[0].length)}`);
+    if (!httpShadow.searchParams.has('channel_binding')) {
+      return trimmed;
+    }
+    httpShadow.searchParams.delete('channel_binding');
+    return `${scheme}://${httpShadow.href.slice('http://'.length)}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+/**
  * Executes tenant-scoped PostgreSQL queries over Neon HTTP inside a SINGLE
  * non-interactive transaction that first sets `app.current_user_id` locally
  * (`set_config(..., true)`).
@@ -43,12 +68,16 @@ export async function withUserHttpTx(
   buildQueries: (sql: NeonTxn) => NeonQueryInTransaction[],
 ): Promise<SqlRow[][]> {
   const validUserId = assertValidUserId(userId);
-  const sql = neon(databaseUrl);
+  const sql = neon(normalizeNeonHttpDatabaseUrl(databaseUrl));
 
   const results = await sql.transaction((txn) => [
-    txn`SELECT set_config('app.current_user_id', ${validUserId}, true)`,
+    txn`SELECT set_config('app.current_user_id', ${validUserId}::text, true)`,
     ...buildQueries(txn),
   ]);
+
+  if (!Array.isArray(results) || results.length < 1) {
+    throw new Error('Neon HTTP transaction returned an unexpected empty result set.');
+  }
 
   return results.slice(1) as SqlRow[][];
 }
@@ -68,12 +97,16 @@ export async function withScopedSystemHttpTx(
   databaseUrl: string,
   buildQueries: (sql: NeonTxn) => NeonQueryInTransaction[],
 ): Promise<SqlRow[][]> {
-  const sql = neon(databaseUrl);
+  const sql = neon(normalizeNeonHttpDatabaseUrl(databaseUrl));
 
   const results = await sql.transaction((txn) => [
-    txn`SELECT set_config('app.current_user_id', '', true)`,
+    txn`SELECT set_config('app.current_user_id', ''::text, true)`,
     ...buildQueries(txn),
   ]);
+
+  if (!Array.isArray(results) || results.length < 1) {
+    throw new Error('Neon HTTP system transaction returned an unexpected empty result set.');
+  }
 
   return results.slice(1) as SqlRow[][];
 }
