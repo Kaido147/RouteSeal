@@ -5,8 +5,10 @@ import { App } from './App.tsx';
 import { ErrorAlert } from './components/ErrorAlert.tsx';
 import { Layout } from './components/Layout.tsx';
 import { StatusBadge, type BadgeStatus } from './components/StatusBadge.tsx';
-import { parseRoute } from './lib/router.ts';
+import { parseExtendedRoute, parseRoute } from './lib/router.ts';
 import { encodePaymentRequestFragment, PAYMENT_REQUEST_SCHEMA } from './lib/request/index.ts';
+import { createAuthClient } from './lib/auth/index.ts';
+import { AuthPage } from './pages/AuthPage.tsx';
 import { WALLET_CONNECT_LABEL } from './lib/wallet/index.ts';
 import { IssuerPage } from './pages/IssuerPage.tsx';
 import { MandatePage } from './pages/MandatePage.tsx';
@@ -456,4 +458,53 @@ describe('Responsive controls and public proof', () => {
       if (verdict === 'UNVERIFIABLE') expect(html).toContain('Payment status is unknown');
     },
   );
+});
+
+describe('Track A Workspace Routes & AuthPage', () => {
+  it('parses /login, /signup, and /app/* routes while keeping core routes intact', () => {
+    expect(parseExtendedRoute('/login')).toEqual({ name: 'login' });
+    expect(parseExtendedRoute('/signup')).toEqual({ name: 'signup' });
+    expect(parseExtendedRoute('/app/onboarding')).toEqual({ name: 'app-onboarding' });
+    expect(parseExtendedRoute('/app/dashboard')).toEqual({ name: 'app-dashboard' });
+    expect(parseExtendedRoute('/app/contacts')).toEqual({ name: 'app-contacts' });
+    expect(parseExtendedRoute('/app/invoices')).toEqual({ name: 'app-invoices' });
+    expect(parseExtendedRoute('/app/invoices/new')).toEqual({ name: 'app-invoices-new' });
+    expect(parseExtendedRoute('/app/payments')).toEqual({ name: 'app-payments' });
+    expect(parseExtendedRoute('/app/settings')).toEqual({ name: 'app-settings' });
+
+    expect(parseExtendedRoute('/')).toEqual({ name: 'home' });
+    expect(parseExtendedRoute('/issuer')).toEqual({ name: 'issuer' });
+    expect(parseExtendedRoute('/supplier')).toEqual({ name: 'supplier' });
+    expect(parseExtendedRoute('/verify/demo')).toEqual({
+      name: 'verify',
+      mandateId: 'demo',
+      txHash: null,
+      invoiceId: null,
+    });
+  });
+
+  it('renders AuthPage with Four-Layer Identity disclosure and NEVER shows dev bypass in prod', () => {
+    const prodUnconfiguredAuth = createAuthClient({ isDev: false, neonAuthBaseUrl: '' });
+    const prodHtml = renderToStaticMarkup(
+      createElement(AuthPage, {
+        initialMode: 'login',
+        authClient: prodUnconfiguredAuth,
+      }),
+    );
+    expect(prodHtml).toContain('does not attest an on-chain merchant or authorize wallet payments');
+    expect(prodHtml).toContain('Neon Auth Configuration Required');
+    expect(prodHtml).not.toContain('Continue in Local Dev Preview');
+
+    const devPreviewAuth = createAuthClient({ isDev: true, neonAuthBaseUrl: '' });
+    const devHtml = renderToStaticMarkup(
+      createElement(AuthPage, {
+        initialMode: 'signup',
+        authClient: devPreviewAuth,
+        sessionExpiredNotice: true,
+      }),
+    );
+    expect(devHtml).toContain('Create workspace account');
+    expect(devHtml).toContain('Session Expired');
+    expect(devHtml).toContain('Continue in Local Dev Preview (No Cloud Credentials)');
+  });
 });
