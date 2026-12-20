@@ -1,6 +1,10 @@
 import { Networks as SdkNetworks, StrKey } from '@stellar/stellar-sdk';
 import { Networks as KitNetworks, StellarWalletsKit } from '@creit.tech/stellar-wallets-kit';
-import { defaultModules } from '@creit.tech/stellar-wallets-kit/modules/utils';
+import { AlbedoModule } from '@creit.tech/stellar-wallets-kit/modules/albedo';
+import { LobstrModule } from '@creit.tech/stellar-wallets-kit/modules/lobstr';
+import { RabetModule } from '@creit.tech/stellar-wallets-kit/modules/rabet';
+import { VarialModule } from '@creit.tech/stellar-wallets-kit/modules/varial';
+import { xBullModule } from '@creit.tech/stellar-wallets-kit/modules/xbull';
 import { createRouteSealError, mapRouteSealError } from '../errors/index.ts';
 
 export const STELLAR_TESTNET_PASSPHRASE: string = SdkNetworks.TESTNET;
@@ -85,7 +89,13 @@ function ensureKitInitialized(): void {
   }
   StellarWalletsKit.init({
     network: KitNetworks.TESTNET,
-    modules: defaultModules(),
+    modules: [
+      new VarialModule(),
+      new xBullModule(),
+      new AlbedoModule(),
+      new LobstrModule(),
+      new RabetModule(),
+    ],
   });
   kitInitialized = true;
 }

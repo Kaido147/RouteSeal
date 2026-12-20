@@ -10,9 +10,7 @@ import {
   createWalletAdapter,
 } from './index.ts';
 
-vi.mock('@creit.tech/stellar-wallets-kit/modules/utils', () => ({
-  defaultModules: () => [],
-}));
+// Explicit Stellar-only modules are used in ./index.ts; StellarWalletsKit.init is spied per test.
 
 const TESTNET_BUYER = 'GCJFFUZEAEGUMUVKSQGMUJPSYEM74F3UN5V5KVQQ4M62Q2PHQPNMA3XH';
 
