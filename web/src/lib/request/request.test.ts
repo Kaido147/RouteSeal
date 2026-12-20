@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TESTNET_CONFIG } from '../config.ts';
 import { RouteSealMappedError } from '../errors/index.ts';
+import { computeInvoiceCommitments } from '../invoice/index.ts';
 import type { PaymentRequestPayload } from '../types.ts';
 import {
   MAX_PAYMENT_REQUEST_MEMO_CHARS,
@@ -9,6 +10,7 @@ import {
   decodePaymentRequestFragment,
   encodePaymentRequestFragment,
   parsePaymentRequestJson,
+  validatePaymentRequestPayload,
 } from './index.ts';
 
 // Valid public Testnet keys from deployments/testnet.json (zero secrets)
@@ -104,7 +106,10 @@ describe('stateless payment request codec (DEC-10)', () => {
       { ...makeValidPayload(), supplierInvoiceId: '   ' },
       { ...makeValidPayload(), supplierInvoiceId: 'INV\u0000BAD' },
       { ...makeValidPayload(), buyer: 'GBADKEY' },
+      { ...makeValidPayload(), buyer: DEFAULT_TESTNET_CONFIG.contractId }, // C... instead of G...
       { ...makeValidPayload(), claimedRecipient: 'NOT_A_KEY' },
+      { ...makeValidPayload(), claimedRecipient: DEFAULT_TESTNET_CONFIG.contractId }, // C... rejected in v1 (PROD-10)
+      { ...makeValidPayload(), claimedRecipient: DEFAULT_TESTNET_CONFIG.allowedAssetContractId }, // C... SAC rejected in v1
       { ...makeValidPayload(), assetContractId: BUYER }, // G... instead of C...
       { ...makeValidPayload(), claimedRouteVersion: 0 },
       { ...makeValidPayload(), claimedRouteVersion: 1.5 },
@@ -122,5 +127,38 @@ describe('stateless payment request codec (DEC-10)', () => {
         RouteSealMappedError,
       );
     }
+  });
+
+  it('rejects C... contract StrKey as claimedRecipient and stays aligned with computeInvoiceCommitments (PROD-10)', async () => {
+    const withContractRecipient = makeValidPayload({
+      claimedRecipient: DEFAULT_TESTNET_CONFIG.contractId,
+    });
+    expect(() => validatePaymentRequestPayload(withContractRecipient)).toThrow(
+      RouteSealMappedError,
+    );
+    try {
+      validatePaymentRequestPayload(withContractRecipient);
+    } catch (err) {
+      expect(err).toBeInstanceOf(RouteSealMappedError);
+      expect((err as RouteSealMappedError).uiError.prdCode).toBe('ERR_INVALID_PAYMENT_REQUEST');
+      expect((err as RouteSealMappedError).uiError.message).toContain('G...');
+    }
+
+    // Any payload passing validatePaymentRequestPayload must also succeed in computeInvoiceCommitments
+    const valid = validatePaymentRequestPayload(makeValidPayload());
+    const commitments = await computeInvoiceCommitments({
+      network: DEFAULT_TESTNET_CONFIG.networkPassphrase,
+      contractId: DEFAULT_TESTNET_CONFIG.contractId,
+      assetContractId: valid.assetContractId,
+      buyer: valid.buyer,
+      recipient: valid.claimedRecipient,
+      merchantId: valid.merchantId,
+      supplierInvoiceId: valid.supplierInvoiceId,
+      amountAtomic: valid.amountAtomic,
+      routeVersion: valid.claimedRouteVersion,
+      expiresAt: valid.expiresAt,
+    });
+    expect(commitments.invoiceKeyHex).toMatch(/^[0-9a-f]{64}$/);
+    expect(commitments.invoiceDigestHex).toMatch(/^[0-9a-f]{64}$/);
   });
 });

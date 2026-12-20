@@ -111,6 +111,41 @@ export type ErrorLayer =
   | 'validation'
   | 'unknown';
 
+export interface PreSignTokenTransferSummary {
+  assetContractId: string;
+  from: string;
+  to: string;
+  amountAtomic: string;
+}
+
+export type PreSignFundsDisclosure = 'No funds reserved' | 'Transfers tokens now';
+
+export interface PreSignAuthSummary {
+  method: string;
+  contractId: string;
+  signer: string;
+  movesFunds: boolean;
+  disclosure: PreSignFundsDisclosure;
+  tokenTransfer?: PreSignTokenTransferSummary;
+  subInvocationCount: number;
+}
+
+export interface ArchivalRestoreDetail {
+  method: string;
+  minResourceFee: string;
+  transactionDataXdr?: string;
+  simulationRestore?: unknown;
+  message: string;
+}
+
+export interface ArchivalNotice {
+  archived: true;
+  method: string;
+  minResourceFee: string | null;
+  message: string;
+  recoveryHint: string;
+}
+
 export interface RouteSealUiError {
   layer: ErrorLayer;
   prdCode: string;
@@ -119,6 +154,7 @@ export interface RouteSealUiError {
   message: string;
   recommendedAction: string;
   technicalDetails?: string;
+  archivalRestoreRequired?: ArchivalRestoreDetail;
 }
 
 export interface TxSubmissionResult<T = unknown> {
@@ -161,6 +197,7 @@ export interface VerificationResult {
   explorerTxUrl: string | null;
   explorerContractUrl: string;
   rpcRetentionNotice: string | null;
+  archivalNotice?: ArchivalNotice | null;
   recomputedInvoiceKey: string | null;
   recomputedInvoiceDigest: string | null;
   commitmentMatched: boolean | null;
