@@ -154,7 +154,7 @@ export function Layout({
       >
         Skip to content
       </a>
-      <div aria-label="Network and non-custodial disclosures" className="network">
+      <div role="note" aria-label="Network and non-custodial disclosures" className="network">
         <strong className="inline-flex items-center gap-2">
           <span className="size-2 rounded-full bg-brand" />
           Stellar Testnet
@@ -242,7 +242,12 @@ export function Layout({
               onClick={() => setShowAccount(!showAccount)}
             >
               <Icon name="wallet" />
-              {authUser ? 'Account' : 'Wallet'} <span aria-hidden="true">⌄</span>
+              {walletSession && !readOnly
+                ? walletSession.address.slice(0, 5) + '…' + walletSession.address.slice(-4)
+                : authUser
+                  ? 'Account'
+                  : 'Wallet'}{' '}
+              <span aria-hidden="true">⌄</span>
             </Button>
             <div className="session-panel">
               <div

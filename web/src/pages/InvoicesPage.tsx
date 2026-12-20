@@ -57,7 +57,7 @@ export function InvoicesPage({
 }: InvoicesPageProps) {
   const appConfig = getAppConfig();
 
-  const [mode, setMode] = useState<'list' | 'create'>(initialMode);
+  const mode = initialMode;
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
@@ -83,10 +83,6 @@ export function InvoicesPage({
   const [expiryHours, setExpiryHours] = useState('24');
   const [memo, setMemo] = useState('');
   const [lookingUpMerchant, setLookingUpMerchant] = useState(false);
-
-  useEffect(() => {
-    setMode(initialMode);
-  }, [initialMode]);
 
   const checkMerchantsForInvoices = useCallback(
     async (list: InvoiceRecord[]) => {
@@ -331,7 +327,7 @@ export function InvoicesPage({
         <SectionHeader
           kicker="Invoices & Payment Requests"
           title={mode === 'create' ? 'Create Payment Request' : 'Invoices'}
-          description="Draft a request or send a read-only payment link. Only sent requests can be shared."
+          description="Draft a request or send a read-only payment link. Drafts stay private."
         />
         <div className="actions">
           {mode === 'create' ? (
@@ -364,7 +360,7 @@ export function InvoicesPage({
           <Card>
             <h2 className="mb-1">Invoice details</h2>
             <p className="muted mb-4">
-              Amounts are converted to exact atomic units with zero floating-point math. Asset:{' '}
+              Enter the amount in{' '}
               <span className="font-semibold">RSDEMO (Demo Token — Not USDC)</span>.
             </p>
 

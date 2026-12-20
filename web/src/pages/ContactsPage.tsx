@@ -30,6 +30,7 @@ export function ContactsPage({ apiClient, contractClient, onNavigate }: Workspac
   const [filterKind, setFilterKind] = useState<'all' | ContactKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
+  const [editorOpen, setEditorOpen] = useState(false);
   // Create / Edit form state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [kind, setKind] = useState<ContactKind>('supplier');
@@ -93,6 +94,7 @@ export function ContactsPage({ apiClient, contractClient, onNavigate }: Workspac
   }, [loadContacts]);
 
   function resetForm() {
+    setEditorOpen(false);
     setEditingId(null);
     setKind('supplier');
     setDisplayName('');
@@ -103,7 +105,8 @@ export function ContactsPage({ apiClient, contractClient, onNavigate }: Workspac
   }
 
   function startEdit(contact: Contact) {
-    document.getElementById('contact-editor')?.focus();
+    setEditorOpen(true);
+    requestAnimationFrame(() => document.getElementById('contact-editor')?.focus());
     setEditingId(contact.id);
     setKind(contact.kind);
     setDisplayName(contact.displayName);
@@ -228,83 +231,97 @@ export function ContactsPage({ apiClient, contractClient, onNavigate }: Workspac
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-        <Card className="editor" id="contact-editor" tabIndex={-1}>
-          <h2 className="mb-1">{editingId ? 'Edit Contact' : 'Add Contact'}</h2>
-          <p className="muted mb-4">
-            Store off-chain contact details. On-chain attestation is always checked live from
-            Soroban.
-          </p>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="contact-kind">Contact role</label>
-              <select
-                id="contact-kind"
-                value={kind}
-                onChange={(e) => setKind(e.target.value as ContactKind)}
-              >
-                <option value="supplier">Supplier (Payee)</option>
-                <option value="buyer">Buyer (Payer)</option>
-              </select>
-            </div>
+        <div>
+          <Button
+            className="lg:hidden w-full"
+            aria-expanded={editorOpen}
+            aria-controls="contact-editor"
+            onClick={() => setEditorOpen(!editorOpen)}
+          >
+            {editorOpen ? 'Hide form' : editingId ? 'Continue editing' : 'Add contact'}
+          </Button>
+          <Card
+            className={'editor mt-3 lg:mt-0 lg:block ' + (editorOpen ? '' : 'hidden')}
+            id="contact-editor"
+            tabIndex={-1}
+          >
+            <h2 className="mb-1">{editingId ? 'Edit Contact' : 'Add Contact'}</h2>
+            <p className="muted mb-4">
+              Store off-chain contact details. On-chain attestation is always checked live from
+              Soroban.
+            </p>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="contact-kind">Contact role</label>
+                <select
+                  id="contact-kind"
+                  value={kind}
+                  onChange={(e) => setKind(e.target.value as ContactKind)}
+                >
+                  <option value="supplier">Supplier (Payee)</option>
+                  <option value="buyer">Buyer (Payer)</option>
+                </select>
+              </div>
 
-            <Field
-              label="Display name"
-              value={displayName}
-              change={setDisplayName}
-              placeholder="Acme Freight Co."
-            />
-
-            <Field
-              label="Email"
-              type="email"
-              value={email}
-              change={setEmail}
-              required={false}
-              placeholder="ap@example.com"
-            />
-
-            <Field
-              label="Stellar Testnet wallet"
-              value={walletAddress}
-              change={setWalletAddress}
-              pattern={account}
-              required={false}
-              placeholder="G..."
-            />
-
-            <Field
-              label="Merchant ID (64-hex)"
-              value={merchantIdHex}
-              change={setMerchantIdHex}
-              pattern={hex}
-              required={false}
-              placeholder="64 hexadecimal characters"
-              hint="For suppliers: enables live on-chain Verified Payout Account check."
-            />
-
-            <div className="space-y-1.5">
-              <label htmlFor="contact-notes">Notes (optional)</label>
-              <textarea
-                id="contact-notes"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Payment terms, route notes…"
+              <Field
+                label="Display name"
+                value={displayName}
+                change={setDisplayName}
+                placeholder="Acme Freight Co."
               />
-            </div>
 
-            <div className="actions pt-1">
-              <Button type="submit" className="brand" busy={saving}>
-                {saving ? 'Saving…' : editingId ? 'Save Changes' : 'Add Contact'}
-              </Button>
-              {editingId && (
-                <Button className="outline-btn" onClick={resetForm}>
-                  Cancel Edit
+              <Field
+                label="Email"
+                type="email"
+                value={email}
+                change={setEmail}
+                required={false}
+                placeholder="ap@example.com"
+              />
+
+              <Field
+                label="Stellar Testnet wallet"
+                value={walletAddress}
+                change={setWalletAddress}
+                pattern={account}
+                required={false}
+                placeholder="G..."
+              />
+
+              <Field
+                label="Merchant ID (64-hex)"
+                value={merchantIdHex}
+                change={setMerchantIdHex}
+                pattern={hex}
+                required={false}
+                placeholder="64 hexadecimal characters"
+                hint="For suppliers: enables live on-chain Verified Payout Account check."
+              />
+
+              <div className="space-y-1.5">
+                <label htmlFor="contact-notes">Notes (optional)</label>
+                <textarea
+                  id="contact-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Payment terms, route notes…"
+                />
+              </div>
+
+              <div className="actions pt-1">
+                <Button type="submit" className="brand" busy={saving}>
+                  {saving ? 'Saving…' : editingId ? 'Save Changes' : 'Add Contact'}
                 </Button>
-              )}
-            </div>
-          </form>
-        </Card>
+                {editingId && (
+                  <Button className="outline-btn" onClick={resetForm}>
+                    Cancel Edit
+                  </Button>
+                )}
+              </div>
+            </form>
+          </Card>
+        </div>
 
         <Card>
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">

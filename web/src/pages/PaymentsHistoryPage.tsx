@@ -377,10 +377,14 @@ export function PaymentsHistoryPage({ apiClient, contractClient, onNavigate }: W
           <Card className="print-receipt max-h-[90vh] w-full max-w-2xl overflow-y-auto print:max-h-none print:overflow-visible">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
               <div>
-                <p className="eyebrow">RouteSeal · Payment history</p>
+                <p className="eyebrow">
+                  RouteSeal · Payment history{' '}
+                  {apiClient.isLocalPreview && '· Local preview fixture'}
+                </p>
                 <h2 id="printable-receipt-title">Stellar Testnet Payment Receipt</h2>
                 <p className="muted text-xs">
-                  Demo issuer attested · No funds reserved · {appConfig.networkPassphrase}
+                  Demo issuer attested · No funds reserved / Zero Escrow ·{' '}
+                  {appConfig.networkPassphrase}
                 </p>
               </div>
               <div className="no-print flex flex-wrap gap-2">

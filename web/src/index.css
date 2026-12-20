@@ -963,3 +963,31 @@
     margin-block: 6px !important;
   }
 }
+
+@media (max-width: 1023px) {
+  .auth-intro {
+    display: contents;
+  }
+  .auth-intro .identity-guide {
+    order: 1;
+  }
+  .auth-split [role='group'] button {
+    padding-inline: 8px;
+    font-size: 0.875rem;
+  }
+}
+@media (max-width: 540px) {
+  .payment-steps li {
+    padding: 10px;
+    font-size: 14px;
+  }
+  .actions {
+    align-items: stretch;
+    width: 100%;
+  }
+}
+@media print {
+  body:has(dialog[open]) .network {
+    display: none;
+  }
+}

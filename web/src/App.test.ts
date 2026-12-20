@@ -12,6 +12,7 @@ import {
   routeMatches,
   signerMatches,
 } from './components/guards';
+import { PaymentSteps } from './components/PaymentSteps';
 import { Layout } from './components/Layout';
 import { HomePage } from './pages/HomePage';
 import {
@@ -100,6 +101,24 @@ describe('Signing guards', () => {
     );
     expect(distinctRecipient('invalid', merchant.activeRecipient)).toBe(false);
     expect(distinctRecipient(merchant.activeRecipient, 'other')).toBe(true);
+  });
+});
+
+describe('Payment presentation', () => {
+  it('labels the landing receipt as an example and keeps preview controls distinct', () => {
+    const html = renderToStaticMarkup(createElement(HomePage, { onNavigate: vi.fn() }));
+    expect(html).toContain('Example receipt');
+    expect(html).toContain('Example invoice');
+    expect(html).toContain('aria-label="Preview screens"');
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+  });
+  it.each([1, 2] as const)('marks only stage %i as current without claiming success', (step) => {
+    const html = renderToStaticMarkup(createElement(PaymentSteps, { step }));
+    expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+    expect(html).toContain('aria-current="step">0' + step);
+    expect(html).toContain('0 funds moved');
+    expect(html).toContain('Direct wallet transfer');
+    expect(html).not.toMatch(/Settled|Paid on Testnet/);
   });
 });
 
