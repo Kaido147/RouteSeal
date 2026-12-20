@@ -1,10 +1,51 @@
-import { useCallback, useEffect, useRef, lazy, Suspense, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  lazy,
+  Suspense,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Layout } from './components/Layout.tsx';
+import { createApiClient } from './lib/api/client.ts';
+import { createAuthClient, type AuthSession } from './lib/auth/index.ts';
+import { RouteSealClient } from './lib/contract/client.ts';
 import { mapRouteSealError } from './lib/errors/index.ts';
-import { getCurrentLocationUrl, navigateToPath, parseRoute, type AppRoute } from './lib/router.ts';
+import {
+  getCurrentLocationUrl,
+  navigateToPath,
+  parseExtendedRoute,
+  WORKSPACE_ROUTE_PATHS,
+  type ExtendedAppRoute,
+} from './lib/router.ts';
 import type { RouteSealUiError } from './lib/types.ts';
 import type { WalletAdapter, WalletSession } from './lib/wallet/index.ts';
 import { HomePage } from './pages/HomePage.tsx';
+
+const AuthPage = lazy(() =>
+  import('./pages/AuthPage.tsx').then((module) => ({ default: module.AuthPage })),
+);
+const OnboardingSettingsPage = lazy(() =>
+  import('./pages/OnboardingSettingsPage.tsx').then((module) => ({
+    default: module.OnboardingSettingsPage,
+  })),
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage.tsx').then((module) => ({ default: module.DashboardPage })),
+);
+const ContactsPage = lazy(() =>
+  import('./pages/ContactsPage.tsx').then((module) => ({ default: module.ContactsPage })),
+);
+const InvoicesPage = lazy(() =>
+  import('./pages/InvoicesPage.tsx').then((module) => ({ default: module.InvoicesPage })),
+);
+const PaymentsHistoryPage = lazy(() =>
+  import('./pages/PaymentsHistoryPage.tsx').then((module) => ({
+    default: module.PaymentsHistoryPage,
+  })),
+);
 const IssuerPage = lazy(() =>
   import('./pages/IssuerPage.tsx').then((module) => ({ default: module.IssuerPage })),
 );
@@ -26,23 +67,102 @@ export interface AppProps {
   initialPath?: string;
 }
 
+const ROUTE_TITLES: Record<ExtendedAppRoute['name'], string> = {
+  home: 'Overview',
+  login: 'Sign in',
+  signup: 'Create account',
+  'app-onboarding': 'Business setup',
+  'app-dashboard': 'Dashboard',
+  'app-contacts': 'Contacts',
+  'app-invoices': 'Invoices',
+  'app-invoices-new': 'New invoice',
+  'app-payments': 'Payment history',
+  'app-settings': 'Business settings',
+  supplier: 'Supplier',
+  issuer: 'Issuer',
+  pay: 'Review request',
+  mandates: 'Mandate',
+  verify: 'Verify proof',
+  'not-found': 'Page not found',
+};
+
 export function App({ initialPath }: AppProps) {
-  const [route, setRoute] = useState<AppRoute>(() =>
-    parseRoute(initialPath ?? getCurrentLocationUrl()),
+  const [route, setRoute] = useState<ExtendedAppRoute>(() =>
+    parseExtendedRoute(initialPath ?? getCurrentLocationUrl()),
   );
   const previousRoute = useRef(route);
   const [walletSession, setWalletSession] = useState<WalletSession | null>(null);
   const [isConnectingWallet, setIsConnectingWallet] = useState<boolean>(false);
   const [walletError, setWalletError] = useState<RouteSealUiError | null>(null);
-
   const [walletAdapter, setWalletAdapter] = useState<WalletAdapter | null>(null);
+
+  const [authSession, setAuthSession] = useState<AuthSession | null>(null);
+  const [authLoaded, setAuthLoaded] = useState<boolean>(false);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState<boolean>(false);
+
+  const handleNavigate = useCallback((path: string) => {
+    navigateToPath(path);
+    setRoute(parseExtendedRoute(path));
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  const handleSessionExpired = useCallback(() => {
+    setAuthSession(null);
+    setSessionExpiredNotice(true);
+  }, []);
+
+  const authClient = useMemo(
+    () => createAuthClient({ onSessionExpired: handleSessionExpired }),
+    [handleSessionExpired],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void authClient
+      .getSession()
+      .then((session) => {
+        if (active) {
+          setAuthSession(session);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthSession(null);
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setAuthLoaded(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authClient]);
+
+  const apiClient = useMemo(
+    () =>
+      createApiClient({
+        mode: authSession?.mode ?? authClient.mode,
+        getAccessToken: () => authClient.getAccessToken(),
+        onUnauthorized: handleSessionExpired,
+      }),
+    [authClient, authSession?.mode, handleSessionExpired],
+  );
+
+  const contractClient = useMemo(
+    () => new RouteSealClient({ wallet: walletAdapter ?? undefined }),
+    [walletAdapter],
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
     const handlePopState = () => {
-      setRoute(parseRoute(getCurrentLocationUrl()));
+      setRoute(parseExtendedRoute(getCurrentLocationUrl()));
     };
     window.addEventListener('popstate', handlePopState);
     return () => {
@@ -51,28 +171,15 @@ export function App({ initialPath }: AppProps) {
   }, []);
 
   useEffect(() => {
-    document.title =
-      {
-        home: 'Overview',
-        supplier: 'Supplier',
-        issuer: 'Issuer',
-        pay: 'Review request',
-        mandates: 'Mandate',
-        verify: 'Verify proof',
-        'not-found': 'Page not found',
-      }[route.name] + ' · RouteSeal';
+    if (typeof document === 'undefined') {
+      return;
+    }
+    document.title = `${ROUTE_TITLES[route.name]} · RouteSeal`;
     if (previousRoute.current !== route) {
       previousRoute.current = route;
       document.getElementById('main')?.focus({ preventScroll: true });
     }
   }, [route]);
-  const handleNavigate = useCallback((path: string) => {
-    const nextRoute = navigateToPath(path);
-    setRoute(nextRoute);
-    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    }
-  }, []);
 
   const handleConnectWallet = useCallback(async () => {
     if (isConnectingWallet) return;
@@ -104,10 +211,97 @@ export function App({ initialPath }: AppProps) {
     }
   }, [walletAdapter]);
 
+  const handleAuthenticated = useCallback(
+    (session: AuthSession) => {
+      setAuthSession(session);
+      setSessionExpiredNotice(false);
+      if (route.name === 'login' || route.name === 'signup') {
+        handleNavigate(WORKSPACE_ROUTE_PATHS.dashboard);
+      }
+    },
+    [handleNavigate, route.name],
+  );
+
+  const handleSignOut = useCallback(() => {
+    void authClient.signOut().finally(() => {
+      setAuthSession(null);
+      setSessionExpiredNotice(false);
+      if (route.name.startsWith('app-')) {
+        handleNavigate(WORKSPACE_ROUTE_PATHS.login);
+      }
+    });
+  }, [authClient, handleNavigate, route.name]);
+
+  const workspaceProps = authSession
+    ? {
+        apiClient,
+        contractClient,
+        walletSession,
+        onConnectWallet: handleConnectWallet,
+        onNavigate: handleNavigate,
+        userEmail: authSession.user.email,
+      }
+    : null;
+
+  const renderProtected = (renderAuthorized: () => ReactNode) => {
+    if (!authLoaded) {
+      return (
+        <section className="card space-y-2 py-8 text-center">
+          <p className="text-sm font-medium text-ink">Checking website session…</p>
+          <p className="text-xs text-muted">
+            Public proof verification (/verify/:id) and payment links (/pay/:requestId) remain
+            accessible without signing in.
+          </p>
+        </section>
+      );
+    }
+    if (!authSession || !workspaceProps) {
+      return (
+        <AuthPage
+          initialMode="login"
+          authClient={authClient}
+          sessionExpiredNotice={sessionExpiredNotice}
+          onAuthenticated={handleAuthenticated}
+          onNavigate={handleNavigate}
+        />
+      );
+    }
+    return renderAuthorized();
+  };
+
   const renderPage = () => {
     switch (route.name) {
       case 'home':
-        return <HomePage onNavigate={handleNavigate} />;
+        return <HomePage onNavigate={handleNavigate} isAuthenticated={Boolean(authSession)} />;
+      case 'login':
+      case 'signup':
+        return (
+          <AuthPage
+            initialMode={route.name === 'signup' ? 'signup' : 'login'}
+            authClient={authClient}
+            sessionExpiredNotice={sessionExpiredNotice}
+            onAuthenticated={handleAuthenticated}
+            onNavigate={handleNavigate}
+          />
+        );
+      case 'app-onboarding':
+        return renderProtected(() => (
+          <OnboardingSettingsPage {...workspaceProps!} mode="onboarding" />
+        ));
+      case 'app-settings':
+        return renderProtected(() => (
+          <OnboardingSettingsPage {...workspaceProps!} mode="settings" />
+        ));
+      case 'app-dashboard':
+        return renderProtected(() => <DashboardPage {...workspaceProps!} />);
+      case 'app-contacts':
+        return renderProtected(() => <ContactsPage {...workspaceProps!} />);
+      case 'app-invoices':
+        return renderProtected(() => <InvoicesPage {...workspaceProps!} initialMode="list" />);
+      case 'app-invoices-new':
+        return renderProtected(() => <InvoicesPage {...workspaceProps!} initialMode="create" />);
+      case 'app-payments':
+        return renderProtected(() => <PaymentsHistoryPage {...workspaceProps!} />);
       case 'issuer':
         return (
           <IssuerPage
@@ -132,6 +326,7 @@ export function App({ initialPath }: AppProps) {
             initialFragment={route.fragment}
             walletSession={walletSession}
             walletAdapter={walletAdapter}
+            apiClient={apiClient}
             onConnectWallet={() => void handleConnectWallet()}
             onNavigate={handleNavigate}
           />
@@ -142,6 +337,7 @@ export function App({ initialPath }: AppProps) {
             mandateId={route.mandateId}
             walletSession={walletSession}
             walletAdapter={walletAdapter}
+            apiClient={apiClient}
             onConnectWallet={() => void handleConnectWallet()}
             onNavigate={handleNavigate}
           />
@@ -158,13 +354,18 @@ export function App({ initialPath }: AppProps) {
         return (
           <section className="card space-y-3 text-center">
             <h1>Page Not Found</h1>
-            <p className="text-sm text-secondary">
-              No RouteSeal route matches{' '}
-              <code className="break-all font-mono">{route.pathname}</code>.
+            <p className="text-sm text-muted">
+              No RouteSeal route matches <code>{route.pathname}</code>.
             </p>
-            <button type="button" onClick={() => handleNavigate('/')} className="btn">
-              Return to Overview
-            </button>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => handleNavigate('/')}
+                className="inline-flex h-10 items-center justify-center rounded-lg bg-brand px-4 text-sm font-medium text-white hover:bg-brand-dark"
+              >
+                Return to Overview
+              </button>
+            </div>
           </section>
         );
     }
@@ -173,17 +374,27 @@ export function App({ initialPath }: AppProps) {
   return (
     <Layout
       currentRoute={route}
-      onNavigate={handleNavigate}
       walletSession={walletSession}
       isConnectingWallet={isConnectingWallet}
       walletError={walletError}
+      authUser={
+        authSession
+          ? { email: authSession.user.email, name: authSession.user.name ?? undefined }
+          : null
+      }
+      isLocalPreview={apiClient.isLocalPreview}
+      onSignOut={handleSignOut}
       onConnectWallet={() => void handleConnectWallet()}
       onDisconnectWallet={() => void handleDisconnectWallet()}
-      onDismissWalletError={() => setWalletError(null)}
+      onNavigate={handleNavigate}
     >
-      <div key={JSON.stringify(route)}>
-        <Suspense fallback={<p role="status">Loading workspace…</p>}>{renderPage()}</Suspense>
-      </div>
+      <Suspense
+        fallback={
+          <div className="card py-8 text-center text-sm text-muted">Loading workspace…</div>
+        }
+      >
+        {renderPage()}
+      </Suspense>
     </Layout>
   );
 }
