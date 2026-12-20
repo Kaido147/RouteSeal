@@ -128,11 +128,10 @@ export function validatePaymentRequestPayload(input: unknown): PaymentRequestPay
 
   if (
     typeof rec.claimedRecipient !== 'string' ||
-    (!StrKey.isValidEd25519PublicKey(rec.claimedRecipient) &&
-      !StrKey.isValidContract(rec.claimedRecipient))
+    !StrKey.isValidEd25519PublicKey(rec.claimedRecipient)
   ) {
     throw requestError(
-      'Payment request claimedRecipient must be a valid Stellar address (G... or C...).',
+      'Payment request claimedRecipient must be a valid Stellar account public key (G...).',
       `claimedRecipient=${String(rec.claimedRecipient)}`,
     );
   }

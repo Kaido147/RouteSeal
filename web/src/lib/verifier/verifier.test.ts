@@ -14,7 +14,15 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { formatAtomicToDecimal } from '../amount/index.ts';
 import { EXPECTED_TESTNET_PASSPHRASE, explorerTxUrl } from '../config.ts';
+import {
+  encodeContractConfig,
+  encodeInvoiceIndex,
+  encodeMandate,
+  encodeMerchant,
+  encodeSettlementReceipt,
+} from '../contract/scval.ts';
 import {
   DEMO_VERIFIED_INVOICE_ID,
   DEMO_VERIFIED_MANDATE_ID,
@@ -1031,6 +1039,162 @@ describe('WS-5C Walletless Proof Verification Engine (SEC-03 / I-10 / DEC-11)', 
     expect(res.verdict).toBe('UNVERIFIABLE');
     expect(res.error?.prdCode).toBe('ERR_STORAGE_UNAVAILABLE');
     expect(res.rpcRetentionNotice).toBeTruthy();
+    expect(res.archivalNotice).toMatchObject({
+      archived: true,
+      minResourceFee: '100',
+    });
+    expect(res.archivalNotice?.message).toContain('archived');
+    expect(res.archivalNotice?.recoveryHint).toContain('RestoreFootprintOp');
+    expect(res.archivalNotice?.recoveryHint).toContain('Any Stellar Testnet account');
+  });
+
+  it('returns structured archivalNotice on get_config and get_mandate SimulationRestore while remaining strictly walletless (PROD-05)', async () => {
+    const hp = EVIDENCE.sec01.happyPathV1;
+
+    for (const archivedMethod of ['get_config', 'get_mandate'] as const) {
+      const baseMocks = buildWs4MockState();
+      const origSim = baseMocks.rpcServer.simulateTransaction;
+      const seenSources: string[] = [];
+
+      const restoreRpc: VerifierRpcClient = {
+        ...baseMocks.rpcServer,
+        simulateTransaction: vi.fn(async (tx) => {
+          const { source, fnName } = extractSimulatedMethod(tx);
+          seenSources.push(source);
+          if (fnName === archivedMethod) {
+            return {
+              id: `sim-restore-${archivedMethod}`,
+              latestLedger: EVIDENCE.sec04.health.latestLedger,
+              events: [],
+              _parsed: true,
+              transactionData: {} as rpc.Api.SimulateTransactionRestoreResponse['transactionData'],
+              minResourceFee: '100',
+              result: {
+                auth: [],
+                retval: xdr.ScVal.scvVoid(),
+              },
+              restorePreamble: {
+                minResourceFee: '54321',
+                transactionData: {} as rpc.Api.SimulateTransactionRestoreResponse['transactionData'],
+              },
+            } satisfies rpc.Api.SimulateTransactionRestoreResponse;
+          }
+          return origSim(tx);
+        }),
+      };
+
+      const res = await verifyMandateProof(
+        { mandateId: hp.mandateId },
+        { rpcServer: restoreRpc, fetch: baseMocks.fetch },
+      );
+      expect(res.verdict).toBe('UNVERIFIABLE');
+      expect(res.error?.prdCode).toBe('ERR_STORAGE_UNAVAILABLE');
+      expect(res.archivalNotice).toEqual({
+        archived: true,
+        method: archivedMethod,
+        minResourceFee: '54321',
+        message: expect.stringContaining('archived'),
+        recoveryHint: expect.stringContaining('RestoreFootprintOp'),
+      });
+      expect(new Set(seenSources)).toEqual(new Set([READONLY_SOURCE_ACCOUNT]));
+    }
+  });
+
+  it('decodes all contract records through the shared scval.ts decoders and delegates amount formatting to amount/index.ts (PROD-10)', async () => {
+    const hp = EVIDENCE.sec01.happyPathV1;
+    const r = hp.receipt;
+
+    const sharedConfig = {
+      issuer: EVIDENCE.sec04.config.issuer,
+      allowedAsset: EVIDENCE.sec04.config.allowed_asset,
+      schemaVersion: EVIDENCE.sec04.config.schema_version,
+    };
+    const sharedMerchant = {
+      merchantId: r.merchant_id,
+      issuer: r.issuer,
+      admin: WS4_ADMIN,
+      identityDigest: r.identity_digest_snapshot,
+      activeRecipient: r.recipient,
+      routeVersion: r.route_version,
+      status: 'Active' as const,
+      createdLedger: EVIDENCE.sec04.ledgers.acceptMerchant,
+      updatedLedger: EVIDENCE.sec04.ledgers.acceptMerchant,
+    };
+    const sharedMandate = {
+      mandateId: hp.mandateId,
+      buyer: r.buyer,
+      merchantId: r.merchant_id,
+      invoiceKey: hp.invoiceKey,
+      invoiceDigest: hp.invoiceDigest,
+      asset: r.asset,
+      amountAtomic: r.amount_atomic,
+      recipient: r.recipient,
+      routeVersion: r.route_version,
+      expiresAt: WS4_EXPIRES_AT,
+      createdLedger: EVIDENCE.sec04.ledgers.createMandateV1,
+      createdAt: Number(EVIDENCE.sec04.health.latestLedgerCloseTime) + 10,
+      status: 'Settled' as const,
+      settledLedger: r.settled_ledger,
+      settledAt: Number(r.settled_at),
+    };
+    const sharedIndex = {
+      buyer: hp.invoiceIndex.buyer,
+      merchantId: hp.invoiceIndex.merchant_id,
+      invoiceKey: hp.invoiceIndex.invoice_key,
+      activeMandate: hp.invoiceIndex.active_mandate,
+      settledMandate: hp.invoiceIndex.settled_mandate,
+      revision: hp.invoiceIndex.revision,
+    };
+    const sharedReceipt = {
+      mandateId: r.mandate_id,
+      merchantId: r.merchant_id,
+      invoiceDigest: r.invoice_digest,
+      buyer: r.buyer,
+      recipient: r.recipient,
+      routeVersion: r.route_version,
+      asset: r.asset,
+      amountAtomic: r.amount_atomic,
+      settledLedger: r.settled_ledger,
+      settledAt: Number(r.settled_at),
+      issuer: r.issuer,
+      identityDigestSnapshot: r.identity_digest_snapshot,
+    };
+
+    const baseMocks = buildWs4MockState();
+    const sharedEncoderRpc: VerifierRpcClient = {
+      ...baseMocks.rpcServer,
+      simulateTransaction: vi.fn(async (tx) => {
+        const { fnName } = extractSimulatedMethod(tx);
+        switch (fnName) {
+          case 'get_config':
+            return makeSimSuccess(encodeContractConfig(sharedConfig));
+          case 'get_merchant':
+            return makeSimSuccess(encodeMerchant(sharedMerchant));
+          case 'get_mandate':
+            return makeSimSuccess(encodeMandate(sharedMandate));
+          case 'get_invoice_index':
+            return makeSimSuccess(encodeInvoiceIndex(sharedIndex));
+          case 'get_receipt':
+            return makeSimSuccess(encodeSettlementReceipt(sharedReceipt));
+          default:
+            return makeSimError(`Unexpected method ${fnName}`);
+        }
+      }),
+    };
+
+    const res = await verifyMandateProof(
+      { mandateId: hp.mandateId },
+      { rpcServer: sharedEncoderRpc, fetch: baseMocks.fetch },
+    );
+
+    expect(res.verdict).toBe('VERIFIED');
+    expect(res.archivalNotice).toBeNull();
+    expect(res.config).toEqual(sharedConfig);
+    expect(res.merchant).toEqual(sharedMerchant);
+    expect(res.mandate).toEqual(sharedMandate);
+    expect(res.invoiceIndex).toEqual(sharedIndex);
+    expect(res.receipt).toEqual(sharedReceipt);
+    expect(formatAtomicAmount('1250000000', 7)).toBe(formatAtomicToDecimal('1250000000', 7));
   });
 
   it('returns FAILED if Active mandate is read against a mismatched allowed_asset config', async () => {

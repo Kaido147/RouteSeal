@@ -22,9 +22,14 @@ import type {
 } from '../types.ts';
 import { STELLAR_TESTNET_PASSPHRASE, type WalletAdapter } from '../wallet/index.ts';
 import {
+  assembleRestoreFootprintTx,
+  inspectSimulatedAuthTree,
+} from './client.ts';
+import {
   RouteSealClient,
   type HorizonClientLike,
   type RpcClientLike,
+  addressToScVal,
   bytes32HexToScVal,
   decodeContractConfig,
   decodeInvoiceIndex,
@@ -983,5 +988,576 @@ describe('RouteSealClient security guards & mutating transactions (T-30, DEC-02,
     });
     expect(onceSend).toHaveBeenCalledTimes(1);
     expect(notFoundPoll).toHaveBeenCalledTimes(3);
+  });
+});
+
+function makeContractInvocation(
+  contractId: string,
+  functionName: string,
+  args: xdr.ScVal[],
+  subInvocations: xdr.SorobanAuthorizedInvocation[] = [],
+): xdr.SorobanAuthorizedInvocation {
+  return new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({
+        contractAddress: Address.fromString(contractId).toScAddress(),
+        functionName,
+        args,
+      }),
+    ),
+    subInvocations,
+  });
+}
+
+function makeSourceAuthEntry(
+  rootInvocation: xdr.SorobanAuthorizedInvocation,
+): xdr.SorobanAuthorizationEntry {
+  return new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+    rootInvocation,
+  });
+}
+
+function makeSimSuccessWithAuth(
+  retval: xdr.ScVal,
+  auth: xdr.SorobanAuthorizationEntry[],
+): rpc.Api.SimulateTransactionSuccessResponse {
+  return {
+    ...makeSimSuccess(retval),
+    result: {
+      auth,
+      retval,
+    },
+  };
+}
+
+function makeSampleReceipt(overrides?: Partial<SettlementReceipt>): SettlementReceipt {
+  return {
+    mandateId: MANDATE_ID,
+    merchantId: MERCHANT_ID,
+    invoiceDigest: INVOICE_DIGEST,
+    buyer: BUYER,
+    recipient: RECIPIENT_V1,
+    routeVersion: 1,
+    asset: ASSET,
+    amountAtomic: '1250000000',
+    settledLedger: 6_327_005,
+    settledAt: 1_797_700_120,
+    issuer: ISSUER,
+    identityDigestSnapshot: IDENTITY_DIGEST,
+    ...overrides,
+  };
+}
+
+function makeSampleRestoreResponse(
+  minResourceFee = '50000',
+  presetBuilderFee?: string,
+): rpc.Api.SimulateTransactionRestoreResponse {
+  const archivedKey = xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: Address.fromString(DEFAULT_TESTNET_CONFIG.contractId).toScAddress(),
+      key: xdr.ScVal.scvSymbol('mandate'),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+  const restoreBuilder = new SorobanDataBuilder()
+    .setFootprint([], [archivedKey])
+    .setResources(250_000, 1_024, 512);
+  if (presetBuilderFee !== undefined) {
+    restoreBuilder.setResourceFee(presetBuilderFee);
+  }
+  return {
+    id: 'sim-restore-1',
+    latestLedger: 6_327_000,
+    events: [],
+    _parsed: true,
+    transactionData: new SorobanDataBuilder(),
+    minResourceFee: '100',
+    result: {
+      auth: [],
+      retval: xdr.ScVal.scvVoid(),
+    },
+    restorePreamble: {
+      minResourceFee,
+      transactionData: restoreBuilder,
+    },
+  };
+}
+
+describe('Pre-sign Soroban auth-tree inspection (PROD-07 Phase 1)', () => {
+  const OTHER_CONTRACT = 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4';
+
+  it('produces verified PreSignAuthSummary for valid settle_mandate + SAC transfer sub-invocation', () => {
+    const receipt = makeSampleReceipt();
+    const sacTransfer = makeContractInvocation(ASSET, 'transfer', [
+      addressToScVal(BUYER),
+      addressToScVal(RECIPIENT_V1),
+      i128ToScVal('1250000000'),
+    ]);
+    const rootSettle = makeContractInvocation(
+      DEFAULT_TESTNET_CONFIG.contractId,
+      'settle_mandate',
+      [bytes32HexToScVal(MANDATE_ID), optionAddressToScVal(RECIPIENT_V1)],
+      [sacTransfer],
+    );
+    const sim = makeSimSuccessWithAuth(encodeSettlementReceipt(receipt), [
+      makeSourceAuthEntry(rootSettle),
+    ]);
+
+    const summary = inspectSimulatedAuthTree(sim, {
+      contractId: DEFAULT_TESTNET_CONFIG.contractId,
+      method: 'settle_mandate',
+      signerAddress: BUYER,
+      allowedAssetContractId: ASSET,
+      expectedSettlement: {
+        buyer: BUYER,
+        recipient: RECIPIENT_V1,
+        amountAtomic: '1250000000',
+        assetContractId: ASSET,
+      },
+    });
+
+    expect(summary).toEqual({
+      method: 'settle_mandate',
+      contractId: DEFAULT_TESTNET_CONFIG.contractId,
+      signer: BUYER,
+      movesFunds: true,
+      disclosure: 'Transfers tokens now',
+      tokenTransfer: {
+        assetContractId: ASSET,
+        from: BUYER,
+        to: RECIPIENT_V1,
+        amountAtomic: '1250000000',
+      },
+      subInvocationCount: 1,
+    });
+  });
+
+  it('produces No funds reserved summary for valid non-transfer writes like create_mandate', () => {
+    const rootCreate = makeContractInvocation(
+      DEFAULT_TESTNET_CONFIG.contractId,
+      'create_mandate',
+      [addressToScVal(BUYER)],
+      [],
+    );
+    const sim = makeSimSuccessWithAuth(bytes32HexToScVal(MANDATE_ID), [
+      makeSourceAuthEntry(rootCreate),
+    ]);
+
+    const summary = inspectSimulatedAuthTree(sim, {
+      contractId: DEFAULT_TESTNET_CONFIG.contractId,
+      method: 'create_mandate',
+      signerAddress: BUYER,
+      allowedAssetContractId: ASSET,
+    });
+
+    expect(summary).toEqual({
+      method: 'create_mandate',
+      contractId: DEFAULT_TESTNET_CONFIG.contractId,
+      signer: BUYER,
+      movesFunds: false,
+      disclosure: 'No funds reserved',
+      subInvocationCount: 0,
+    });
+  });
+
+  it('rejects malicious/unexpected subInvocations in settle_mandate and non-settlement writes BEFORE signing', async () => {
+    const receipt = makeSampleReceipt();
+    const validExpected = {
+      contractId: DEFAULT_TESTNET_CONFIG.contractId,
+      method: 'settle_mandate',
+      signerAddress: BUYER,
+      allowedAssetContractId: ASSET,
+      expectedSettlement: {
+        buyer: BUYER,
+        recipient: RECIPIENT_V1,
+        amountAtomic: '1250000000',
+        assetContractId: ASSET,
+      },
+    };
+
+    const maliciousSubCases: Array<{
+      name: string;
+      method?: string;
+      rootContractId?: string;
+      rootFn?: string;
+      subs: xdr.SorobanAuthorizedInvocation[];
+    }> = [
+      {
+        name: 'unexpected token contract',
+        subs: [
+          makeContractInvocation(OTHER_CONTRACT, 'transfer', [
+            addressToScVal(BUYER),
+            addressToScVal(RECIPIENT_V1),
+            i128ToScVal('1250000000'),
+          ]),
+        ],
+      },
+      {
+        name: 'unexpected function (approve instead of transfer)',
+        subs: [
+          makeContractInvocation(ASSET, 'approve', [
+            addressToScVal(BUYER),
+            addressToScVal(RECIPIENT_V1),
+            i128ToScVal('1250000000'),
+          ]),
+        ],
+      },
+      {
+        name: 'wrong recipient address',
+        subs: [
+          makeContractInvocation(ASSET, 'transfer', [
+            addressToScVal(BUYER),
+            addressToScVal(RECIPIENT_V2),
+            i128ToScVal('1250000000'),
+          ]),
+        ],
+      },
+      {
+        name: 'higher amount than mandate',
+        subs: [
+          makeContractInvocation(ASSET, 'transfer', [
+            addressToScVal(BUYER),
+            addressToScVal(RECIPIENT_V1),
+            i128ToScVal('9999999999'),
+          ]),
+        ],
+      },
+      {
+        name: 'wrong sender address',
+        subs: [
+          makeContractInvocation(ASSET, 'transfer', [
+            addressToScVal(ADMIN),
+            addressToScVal(RECIPIENT_V1),
+            i128ToScVal('1250000000'),
+          ]),
+        ],
+      },
+      {
+        name: 'multiple subInvocations',
+        subs: [
+          makeContractInvocation(ASSET, 'transfer', [
+            addressToScVal(BUYER),
+            addressToScVal(RECIPIENT_V1),
+            i128ToScVal('1250000000'),
+          ]),
+          makeContractInvocation(ASSET, 'transfer', [
+            addressToScVal(BUYER),
+            addressToScVal(RECIPIENT_V2),
+            i128ToScVal('1'),
+          ]),
+        ],
+      },
+      {
+        name: 'deeper nested subInvocation inside transfer',
+        subs: [
+          makeContractInvocation(
+            ASSET,
+            'transfer',
+            [
+              addressToScVal(BUYER),
+              addressToScVal(RECIPIENT_V1),
+              i128ToScVal('1250000000'),
+            ],
+            [makeContractInvocation(OTHER_CONTRACT, 'drain', [])],
+          ),
+        ],
+      },
+      {
+        name: 'unexpected root contract',
+        rootContractId: OTHER_CONTRACT,
+        subs: [],
+      },
+      {
+        name: 'unexpected subInvocation inside create_mandate',
+        method: 'create_mandate',
+        rootFn: 'create_mandate',
+        subs: [
+          makeContractInvocation(ASSET, 'transfer', [
+            addressToScVal(BUYER),
+            addressToScVal(RECIPIENT_V1),
+            i128ToScVal('1250000000'),
+          ]),
+        ],
+      },
+    ];
+
+    for (const tc of maliciousSubCases) {
+      const method = tc.method ?? 'settle_mandate';
+      const root = makeContractInvocation(
+        tc.rootContractId ?? DEFAULT_TESTNET_CONFIG.contractId,
+        tc.rootFn ?? method,
+        [],
+        tc.subs,
+      );
+      const sim = makeSimSuccessWithAuth(
+        method === 'settle_mandate' ? encodeSettlementReceipt(receipt) : bytes32HexToScVal(MANDATE_ID),
+        [makeSourceAuthEntry(root)],
+      );
+
+      expect(
+        () =>
+          inspectSimulatedAuthTree(sim, {
+            ...validExpected,
+            method,
+            expectedSettlement: method === 'settle_mandate' ? validExpected.expectedSettlement : undefined,
+          }),
+        `Expected rejection for case: ${tc.name}`,
+      ).toThrow(RouteSealMappedError);
+
+      try {
+        inspectSimulatedAuthTree(sim, {
+          ...validExpected,
+          method,
+          expectedSettlement: method === 'settle_mandate' ? validExpected.expectedSettlement : undefined,
+        });
+      } catch (err) {
+        expect((err as RouteSealMappedError).prdCode).toBe('ERR_NOT_AUTHORIZED');
+      }
+    }
+
+    // End-to-end client check: malicious subInvocation blocks wallet.signTransaction & sendTransaction
+    const attackerSub = makeContractInvocation(ASSET, 'transfer', [
+      addressToScVal(BUYER),
+      addressToScVal(RECIPIENT_V2), // attacker destination!
+      i128ToScVal('1250000000'),
+    ]);
+    const tamperedRoot = makeContractInvocation(
+      DEFAULT_TESTNET_CONFIG.contractId,
+      'settle_mandate',
+      [bytes32HexToScVal(MANDATE_ID), optionAddressToScVal(RECIPIENT_V1)],
+      [attackerSub],
+    );
+    const wallet = makeMockWallet();
+    const onBeforeSign = vi.fn();
+    const rpcServer = makeMockRpc({
+      simulateTransaction: vi.fn(async (tx: Transaction) => {
+        const { fnName } = extractInvokeDetails(tx);
+        if (fnName === 'decimals') return makeSimSuccess(u32ToScVal(7));
+        return makeSimSuccessWithAuth(encodeSettlementReceipt(receipt), [
+          makeSourceAuthEntry(tamperedRoot),
+        ]);
+      }),
+    });
+
+    const client = new RouteSealClient({
+      rpcServer,
+      horizonServer: makeMockHorizon(),
+      wallet,
+      pollIntervalMs: 0,
+    });
+
+    await expect(
+      client.settleMandate(BUYER, MANDATE_ID, RECIPIENT_V1, {
+        expectedAmountAtomic: '1250000000',
+        onBeforeSign,
+      }),
+    ).rejects.toMatchObject({
+      prdCode: 'ERR_NOT_AUTHORIZED',
+    });
+
+    expect(onBeforeSign).not.toHaveBeenCalled();
+    expect(wallet.signTransaction).not.toHaveBeenCalled();
+    expect(rpcServer.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('invokes onBeforeSign before wallet.signTransaction and supports read-only previewSettlementAuth', async () => {
+    const receipt = makeSampleReceipt();
+    const sacTransfer = makeContractInvocation(ASSET, 'transfer', [
+      addressToScVal(BUYER),
+      addressToScVal(RECIPIENT_V1),
+      i128ToScVal('1250000000'),
+    ]);
+    const rootSettle = makeContractInvocation(
+      DEFAULT_TESTNET_CONFIG.contractId,
+      'settle_mandate',
+      [bytes32HexToScVal(MANDATE_ID), optionAddressToScVal(RECIPIENT_V1)],
+      [sacTransfer],
+    );
+
+    const callOrder: string[] = [];
+    const wallet = makeMockWallet({
+      signTransaction: vi.fn(async (txXdr: string) => {
+        callOrder.push('signTransaction');
+        return { signedTxXdr: txXdr };
+      }),
+    });
+    const rpcServer = makeMockRpc({
+      simulateTransaction: vi.fn(async (tx: Transaction) => {
+        const { fnName } = extractInvokeDetails(tx);
+        if (fnName === 'decimals') return makeSimSuccess(u32ToScVal(7));
+        if (fnName === 'settle_mandate') {
+          return makeSimSuccessWithAuth(encodeSettlementReceipt(receipt), [
+            makeSourceAuthEntry(rootSettle),
+          ]);
+        }
+        throw new Error(`Unexpected fn ${fnName}`);
+      }),
+    });
+
+    const client = new RouteSealClient({
+      rpcServer,
+      horizonServer: makeMockHorizon(),
+      wallet,
+      pollIntervalMs: 0,
+    });
+
+    // Read-only previewSettlementAuth does not touch wallet or sendTransaction
+    const preview = await client.previewSettlementAuth(BUYER, MANDATE_ID, RECIPIENT_V1, {
+      expectedAmountAtomic: '1250000000',
+    });
+    expect(preview.movesFunds).toBe(true);
+    expect(preview.disclosure).toBe('Transfers tokens now');
+    expect(preview.tokenTransfer).toEqual({
+      assetContractId: ASSET,
+      from: BUYER,
+      to: RECIPIENT_V1,
+      amountAtomic: '1250000000',
+    });
+    expect(wallet.signTransaction).not.toHaveBeenCalled();
+    expect(rpcServer.sendTransaction).not.toHaveBeenCalled();
+
+    // Mutating settleMandate fires onBeforeSign strictly before wallet.signTransaction
+    const summaries: unknown[] = [];
+    await client.settleMandate(BUYER, MANDATE_ID, RECIPIENT_V1, {
+      expectedAmountAtomic: '1250000000',
+      onBeforeSign: (summary) => {
+        callOrder.push('onBeforeSign');
+        summaries.push(summary);
+      },
+    });
+    expect(callOrder).toEqual(['onBeforeSign', 'signTransaction']);
+    expect(summaries).toEqual([preview]);
+  });
+});
+
+describe('Archival recovery & RestoreFootprintOp handling (PROD-05)', () => {
+  it('throws ERR_STORAGE_UNAVAILABLE with typed archivalRestoreRequired detail when simulation requires restore', async () => {
+    const simRestore = makeSampleRestoreResponse('75000');
+    const wallet = makeMockWallet();
+    const rpcServer = makeMockRpc({
+      simulateTransaction: vi.fn(async (tx: Transaction) => {
+        const { fnName } = extractInvokeDetails(tx);
+        if (fnName === 'decimals') return makeSimSuccess(u32ToScVal(7));
+        return simRestore;
+      }),
+    });
+    const client = new RouteSealClient({
+      rpcServer,
+      horizonServer: makeMockHorizon(),
+      wallet,
+      pollIntervalMs: 0,
+    });
+
+    // Read-only simulation returns structured archivalRestoreRequired
+    try {
+      await client.getMandate(MANDATE_ID);
+      expect.fail('Expected archival restore error');
+    } catch (err) {
+      expect(err).toBeInstanceOf(RouteSealMappedError);
+      const mapped = err as RouteSealMappedError;
+      expect(mapped.prdCode).toBe('ERR_STORAGE_UNAVAILABLE');
+      expect(mapped.layer).toBe('rpc-storage');
+      expect(mapped.uiError.archivalRestoreRequired).toBeDefined();
+      expect(mapped.uiError.archivalRestoreRequired?.method).toBe('get_mandate');
+      expect(mapped.uiError.archivalRestoreRequired?.minResourceFee).toBe('75000');
+      expect(mapped.uiError.archivalRestoreRequired?.transactionDataXdr).toBeTruthy();
+      expect(mapped.uiError.archivalRestoreRequired?.simulationRestore).toBe(simRestore);
+    }
+
+    // Mutating simulation also surfaces archivalRestoreRequired and blocks signing
+    try {
+      await client.settleMandate(BUYER, MANDATE_ID, RECIPIENT_V1);
+      expect.fail('Expected archival restore error on settleMandate');
+    } catch (err) {
+      expect(err).toBeInstanceOf(RouteSealMappedError);
+      const mapped = err as RouteSealMappedError;
+      expect(mapped.prdCode).toBe('ERR_STORAGE_UNAVAILABLE');
+      expect(mapped.uiError.archivalRestoreRequired?.method).toBe('settle_mandate');
+      expect(mapped.uiError.archivalRestoreRequired?.minResourceFee).toBe('75000');
+    }
+    expect(wallet.signTransaction).not.toHaveBeenCalled();
+  });
+
+  it('assembles a valid RestoreFootprintOp transaction from restorePreamble without double-counting minResourceFee', async () => {
+    // Case 1: builder has resourceFee = 0, preamble minResourceFee = 50000 -> total fee = 100 + 50000 = 50100
+    const simRestore = makeSampleRestoreResponse('50000');
+    const rpcServer = makeMockRpc();
+    const client = new RouteSealClient({
+      rpcServer,
+      horizonServer: makeMockHorizon(),
+    });
+
+    const tx = await client.buildRestoreFootprintTx(simRestore, BUYER);
+    expect(tx.networkPassphrase).toBe(STELLAR_TESTNET_PASSPHRASE);
+    expect(tx.source).toBe(BUYER);
+    expect(tx.operations).toHaveLength(1);
+    expect(tx.operations[0]?.type).toBe('restoreFootprint');
+    expect(tx.fee).toBe('50100');
+
+    const env = tx.toEnvelope();
+    expect(env.type).toBe('envelopeTypeTx');
+    if (env.type === 'envelopeTypeTx') {
+      const ext = env.value.tx.ext;
+      expect(ext.type).toBe('sorobanData');
+      if (ext.type === 'sorobanData') {
+        expect(ext.value.resourceFee).toBe(50_000n);
+        expect(ext.value.resources.footprint.readWrite).toHaveLength(1);
+      }
+    }
+
+    // Case 2: builder already has resourceFee = 50000 -> total fee is still 50100 (no double counting)
+    const simPreset = makeSampleRestoreResponse('50000', '50000');
+    const txNoDouble = assembleRestoreFootprintTx(
+      new Account(BUYER, '100'),
+      simPreset,
+      STELLAR_TESTNET_PASSPHRASE,
+    );
+    expect(txNoDouble.fee).toBe('50100');
+
+    // Case 3: can also build directly from err.uiError.archivalRestoreRequired (via transactionDataXdr)
+    const txFromDetail = await client.buildRestoreFootprintTx(
+      {
+        method: 'settle_mandate',
+        minResourceFee: '60000',
+        transactionDataXdr: simRestore.restorePreamble.transactionData.build().toXDR('base64'),
+        message: 'Archived entry',
+      },
+      BUYER,
+    );
+    expect(txFromDetail.operations[0]?.type).toBe('restoreFootprint');
+    expect(txFromDetail.fee).toBe('60100');
+  });
+
+  it('signs and submits restoreArchivedFootprint once and reports No funds reserved in onBeforeSign', async () => {
+    const simRestore = makeSampleRestoreResponse('42000');
+    const wallet = makeMockWallet();
+    const rpcServer = makeMockRpc();
+    const onBeforeSign = vi.fn();
+
+    const client = new RouteSealClient({
+      rpcServer,
+      horizonServer: makeMockHorizon(),
+      wallet,
+      pollIntervalMs: 0,
+    });
+
+    const result = await client.restoreArchivedFootprint(simRestore, BUYER, { onBeforeSign });
+    expect(result).toEqual({
+      txHash: 'aa'.repeat(32),
+      ledger: 6_327_001,
+      status: 'SUCCESS',
+      returnValue: undefined,
+    });
+    expect(onBeforeSign).toHaveBeenCalledWith({
+      method: 'restore_footprint',
+      contractId: DEFAULT_TESTNET_CONFIG.contractId,
+      signer: BUYER,
+      movesFunds: false,
+      disclosure: 'No funds reserved',
+      subInvocationCount: 0,
+    });
+    expect(wallet.signTransaction).toHaveBeenCalledTimes(1);
+    expect(rpcServer.sendTransaction).toHaveBeenCalledTimes(1);
   });
 });

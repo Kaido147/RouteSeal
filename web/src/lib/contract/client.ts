@@ -6,10 +6,12 @@ import {
   Contract,
   Horizon,
   Operation,
+  SorobanDataBuilder,
   StrKey,
   Transaction,
   TransactionBuilder,
   rpc,
+  scValToNative,
   type xdr,
 } from '@stellar/stellar-sdk';
 import {
@@ -17,13 +19,21 @@ import {
   assertTestnetConfig,
   type RouteSealAppConfig,
 } from '../config.ts';
-import { createRouteSealError, mapRouteSealError } from '../errors/index.ts';
+import {
+  RouteSealMappedError,
+  createRouteSealError,
+  mapRouteSealError,
+} from '../errors/index.ts';
 import type {
+  ArchivalRestoreDetail,
   ContractConfig,
   InvoiceIndex,
   Mandate,
   Merchant,
   PendingMerchantRegistration,
+  PreSignAuthSummary,
+  PreSignFundsDisclosure,
+  PreSignTokenTransferSummary,
   RouteProposal,
   SettlementReceipt,
   TxSubmissionResult,
@@ -47,6 +57,13 @@ import {
   optionAddressToScVal,
   u64ToScVal,
 } from './scval.ts';
+
+export type {
+  ArchivalRestoreDetail,
+  PreSignAuthSummary,
+  PreSignFundsDisclosure,
+  PreSignTokenTransferSummary,
+};
 
 /** Standard all-zero Ed25519 StrKey used strictly for read-only Soroban simulations (no signature). */
 export const SIMULATION_SOURCE_ACCOUNT =
@@ -103,7 +120,55 @@ export interface NetworkHealthStatus {
   ledgerRetentionWindow: number;
 }
 
-export interface ProposeMerchantParams {
+export interface MutatingCallOptions {
+  /** Optional pre-sign hook invoked with the verified Soroban auth-tree summary before `wallet.signTransaction`. */
+  onBeforeSign?: (summary: PreSignAuthSummary) => void | Promise<void>;
+}
+
+export interface SettleMandateOptions extends MutatingCallOptions {
+  /** Optional expected exact atomic amount to cross-check against the simulated SAC transfer auth tree. */
+  expectedAmountAtomic?: string;
+  /** Optional expected buyer address (defaults to signerAddress). */
+  expectedBuyer?: string;
+  /** Optional expected asset contract ID (defaults to config.allowedAssetContractId). */
+  expectedAssetContractId?: string;
+}
+
+export interface ExpectedAuthInspection {
+  /** Expected RouteSeal contract ID (C...). */
+  contractId: string;
+  /** Expected top-level RouteSeal method being invoked. */
+  method: string;
+  /** Expected connected wallet signer address (G...). */
+  signerAddress: string;
+  /** Allowlisted SAC asset contract ID (C...) for validating nested token transfers. */
+  allowedAssetContractId: string;
+  /** Optional expected settlement parameters for `settle_mandate` defense-in-depth checks. */
+  expectedSettlement?: {
+    buyer?: string;
+    recipient?: string;
+    amountAtomic?: string;
+    assetContractId?: string;
+  };
+}
+
+export interface RestoreFootprintPreamble {
+  minResourceFee: string;
+  transactionData: SorobanDataBuilder | xdr.SorobanTransactionData | string;
+}
+
+export type RestoreFootprintSource =
+  | rpc.Api.SimulateTransactionRestoreResponse
+  | { restorePreamble: RestoreFootprintPreamble }
+  | ArchivalRestoreDetail;
+
+export interface BuildRestoreFootprintOptions extends MutatingCallOptions {
+  /** Classic inclusion fee in stroops (default `BASE_FEE`; resource fee is added from `sorobanData`). */
+  fee?: string;
+  timeoutSeconds?: number;
+}
+
+export interface ProposeMerchantParams extends MutatingCallOptions {
   signerAddress: string;
   merchantId: string;
   admin: string;
@@ -111,30 +176,30 @@ export interface ProposeMerchantParams {
   identityDigest: string;
 }
 
-export interface AcceptMerchantParams {
+export interface AcceptMerchantParams extends MutatingCallOptions {
   signerAddress: string;
   merchantId: string;
 }
 
-export interface ProposeRouteParams {
+export interface ProposeRouteParams extends MutatingCallOptions {
   signerAddress: string;
   merchantId: string;
   proposedRecipient: string;
   proposalNonce: string | bigint | number;
 }
 
-export interface ApproveRouteParams {
+export interface ApproveRouteParams extends MutatingCallOptions {
   signerAddress: string;
   merchantId: string;
   proposalNonce: string | bigint | number;
 }
 
-export interface RevokeMerchantParams {
+export interface RevokeMerchantParams extends MutatingCallOptions {
   signerAddress: string;
   merchantId: string;
 }
 
-export interface CreateMandateParams {
+export interface CreateMandateParams extends MutatingCallOptions {
   signerAddress: string;
   buyer?: string;
   merchantId: string;
@@ -145,12 +210,12 @@ export interface CreateMandateParams {
   expiresAt: number;
 }
 
-export interface CancelMandateParams {
+export interface CancelMandateParams extends MutatingCallOptions {
   signerAddress: string;
   mandateId: string;
 }
 
-export interface ExpireMandateParams {
+export interface ExpireMandateParams extends MutatingCallOptions {
   signerAddress: string;
   mandateId: string;
 }
@@ -170,6 +235,7 @@ export interface RouteSealClientOptions {
   pollAttempts?: number;
   pollIntervalMs?: number;
   sleep?: (ms: number) => Promise<void>;
+  onBeforeSign?: (summary: PreSignAuthSummary) => void | Promise<void>;
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -220,13 +286,590 @@ function isSimulationRestoreResponse(
   );
 }
 
+function authGuardError(
+  title: string,
+  message: string,
+  recommendedAction: string,
+  technicalDetails?: string,
+): RouteSealMappedError {
+  return createRouteSealError({
+    layer: 'wallet',
+    prdCode: 'ERR_NOT_AUTHORIZED',
+    title,
+    message,
+    recommendedAction,
+    technicalDetails,
+  });
+}
+
+function decodeScAddressString(scAddr: xdr.ScAddress | undefined, label: string): string {
+  if (!scAddr) {
+    throw authGuardError(
+      'Malformed Authorization Entry',
+      `Simulated authorization is missing ${label}. Signing blocked.`,
+      'Do not sign this transaction. Refresh the page and retry against Stellar Testnet RPC.',
+      `Missing ScAddress for ${label}`,
+    );
+  }
+  try {
+    return Address.fromScAddress(scAddr).toString();
+  } catch (err) {
+    throw authGuardError(
+      'Malformed Authorization Entry',
+      `Simulated authorization contains an unreadable ${label}. Signing blocked.`,
+      'Do not sign this transaction. Refresh the page and retry against Stellar Testnet RPC.',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
+function decodeAuthorizedContractFn(
+  inv: xdr.SorobanAuthorizedInvocation | undefined,
+  contextLabel: string,
+): { contractId: string; functionName: string; args: xdr.ScVal[]; subInvocations: xdr.SorobanAuthorizedInvocation[] } {
+  const fn = inv?.function as
+    | {
+        type?: string;
+        contractFn?: {
+          contractAddress?: xdr.ScAddress;
+          functionName?: string | Uint8Array;
+          args?: xdr.ScVal[];
+        };
+      }
+    | undefined;
+
+  if (!inv || !fn || fn.type !== 'sorobanAuthorizedFunctionTypeContractFn' || !fn.contractFn) {
+    throw authGuardError(
+      'Unexpected Soroban Authorization',
+      `Simulated ${contextLabel} requests a non-contract host function authorization. Signing blocked.`,
+      'Do not sign this transaction. Only expected RouteSeal contract calls are permitted.',
+      `Unexpected authorized function type=${String(fn?.type)} in ${contextLabel}`,
+    );
+  }
+
+  const contractId = decodeScAddressString(fn.contractFn.contractAddress, `${contextLabel}.contractAddress`);
+  const rawFnName = fn.contractFn.functionName;
+  const functionName =
+    typeof rawFnName === 'string'
+      ? rawFnName
+      : rawFnName instanceof Uint8Array
+        ? new TextDecoder().decode(rawFnName)
+        : String(rawFnName ?? '');
+  const args = Array.isArray(fn.contractFn.args) ? fn.contractFn.args : [];
+  const subInvocations = Array.isArray(inv.subInvocations) ? inv.subInvocations : [];
+
+  return { contractId, functionName, args, subInvocations };
+}
+
+function decodeScValAddressArg(arg: xdr.ScVal | undefined, fieldName: string): string {
+  if (!arg) {
+    throw authGuardError(
+      'Malformed Token Transfer Authorization',
+      `Simulated token transfer authorization is missing ${fieldName}. Signing blocked.`,
+      'Do not sign this transaction. Refresh and inspect the mandate before retrying.',
+      `Missing ${fieldName} ScVal argument`,
+    );
+  }
+  let nativeVal: unknown;
+  try {
+    nativeVal = scValToNative(arg);
+  } catch (err) {
+    throw authGuardError(
+      'Malformed Token Transfer Authorization',
+      `Unable to decode ${fieldName} in simulated token transfer authorization. Signing blocked.`,
+      'Do not sign this transaction. Refresh and inspect the mandate before retrying.',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+  if (
+    typeof nativeVal !== 'string' ||
+    (!StrKey.isValidEd25519PublicKey(nativeVal) && !StrKey.isValidContract(nativeVal))
+  ) {
+    throw authGuardError(
+      'Malformed Token Transfer Authorization',
+      `Simulated token transfer authorization has an invalid ${fieldName} address. Signing blocked.`,
+      'Do not sign this transaction. Refresh and inspect the mandate before retrying.',
+      `Invalid ${fieldName} address: ${String(nativeVal)}`,
+    );
+  }
+  return nativeVal;
+}
+
+function decodeScValPositiveBigIntArg(arg: xdr.ScVal | undefined, fieldName: string): bigint {
+  if (!arg) {
+    throw authGuardError(
+      'Malformed Token Transfer Authorization',
+      `Simulated token transfer authorization is missing ${fieldName}. Signing blocked.`,
+      'Do not sign this transaction. Refresh and inspect the mandate before retrying.',
+      `Missing ${fieldName} ScVal argument`,
+    );
+  }
+  let nativeVal: unknown;
+  try {
+    nativeVal = scValToNative(arg);
+  } catch (err) {
+    throw authGuardError(
+      'Malformed Token Transfer Authorization',
+      `Unable to decode ${fieldName} in simulated token transfer authorization. Signing blocked.`,
+      'Do not sign this transaction. Refresh and inspect the mandate before retrying.',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+
+  let amount: bigint;
+  if (typeof nativeVal === 'bigint') {
+    amount = nativeVal;
+  } else if (typeof nativeVal === 'number' && Number.isSafeInteger(nativeVal)) {
+    amount = BigInt(nativeVal);
+  } else if (typeof nativeVal === 'string' && /^-?\d+$/.test(nativeVal.trim())) {
+    amount = BigInt(nativeVal.trim());
+  } else {
+    throw authGuardError(
+      'Malformed Token Transfer Authorization',
+      `Simulated token transfer authorization has a non-integer ${fieldName}. Signing blocked.`,
+      'Do not sign this transaction. Refresh and inspect the mandate before retrying.',
+      `Invalid ${fieldName} value: ${String(nativeVal)}`,
+    );
+  }
+
+  if (amount <= 0n) {
+    throw authGuardError(
+      'Invalid Token Transfer Amount',
+      'Simulated token transfer authorization specifies a non-positive amount. Signing blocked.',
+      'Do not sign this transaction. Refresh and inspect the mandate before retrying.',
+      `Non-positive transfer amount=${amount.toString(10)}`,
+    );
+  }
+
+  return amount;
+}
+
+function tryDecodeSimulatedReceipt(retval: xdr.ScVal | undefined): SettlementReceipt | null {
+  if (!retval || retval.type === 'scvVoid') {
+    return null;
+  }
+  try {
+    return decodeSettlementReceipt(retval);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure client-side pre-sign Soroban authorization-tree inspector (`PROD-07` Phase 1).
+ *
+ * Inspects EVERY `SorobanAuthorizationEntry` in `sim.result.auth` — including
+ * credentials, `rootInvocation`, and nested `rootInvocation.subInvocations` — BEFORE
+ * `wallet.signTransaction` is ever called:
+ * - Rejects any non-source-account credential (wrong-role signer mismatch).
+ * - Rejects any root invocation targeting an unexpected contract or function.
+ * - For non-settlement writes (`create_mandate`, `cancel_mandate`, merchant/route ops),
+ *   rejects ANY nested `subInvocations` and returns `movesFunds: false` + `'No funds reserved'`.
+ * - For `settle_mandate`, verifies that if any `subInvocations` exist, ONLY a single leaf
+ *   `allowedAsset.transfer(buyer, mandate.recipient, mandate.amountAtomic)` is authorized —
+ *   rejecting any unexpected contract, unexpected function, nested call, wrong buyer/recipient,
+ *   or higher/mismatched amount with `RouteSealMappedError` (`prdCode: 'ERR_NOT_AUTHORIZED'`).
+ */
+export function inspectSimulatedAuthTree(
+  sim: rpc.Api.SimulateTransactionSuccessResponse,
+  expected: ExpectedAuthInspection,
+): PreSignAuthSummary {
+  const isSettle = expected.method === 'settle_mandate';
+  const expectedAsset = expected.expectedSettlement?.assetContractId ?? expected.allowedAssetContractId;
+  const simReceipt = isSettle ? tryDecodeSimulatedReceipt(sim.result?.retval) : null;
+
+  const expectedBuyer =
+    expected.expectedSettlement?.buyer ?? simReceipt?.buyer ?? expected.signerAddress;
+  const expectedRecipient = expected.expectedSettlement?.recipient ?? simReceipt?.recipient;
+  const expectedAmountAtomic =
+    expected.expectedSettlement?.amountAtomic ?? simReceipt?.amountAtomic;
+
+  // Defense-in-depth cross-check if both explicit expectedSettlement and simulated SettlementReceipt exist
+  if (isSettle && simReceipt) {
+    if (simReceipt.asset !== expectedAsset) {
+      throw authGuardError(
+        'Unexpected Settlement Asset',
+        'Simulated settlement receipt asset does not match the allowlisted Testnet asset. Signing blocked.',
+        'Do not sign this transaction. Verify the configured Testnet asset contract.',
+        `Simulated receipt asset=${simReceipt.asset}, expected=${expectedAsset}`,
+      );
+    }
+    if (expected.expectedSettlement?.buyer && simReceipt.buyer !== expected.expectedSettlement.buyer) {
+      throw authGuardError(
+        'Settlement Buyer Mismatch',
+        'Simulated settlement buyer does not match the expected buyer account. Signing blocked.',
+        `Switch to the expected buyer wallet (${expected.expectedSettlement.buyer}) and retry.`,
+        `Simulated receipt buyer=${simReceipt.buyer}, expected=${expected.expectedSettlement.buyer}`,
+      );
+    }
+    if (
+      expected.expectedSettlement?.recipient &&
+      simReceipt.recipient !== expected.expectedSettlement.recipient
+    ) {
+      throw authGuardError(
+        'Settlement Recipient Mismatch',
+        'Simulated settlement recipient does not match the expected supplier payout address. Signing blocked.',
+        'Stop and verify the supplier’s active on-chain payout address before signing.',
+        `Simulated receipt recipient=${simReceipt.recipient}, expected=${expected.expectedSettlement.recipient}`,
+      );
+    }
+    if (expected.expectedSettlement?.amountAtomic) {
+      const receiptAmt = BigInt(simReceipt.amountAtomic);
+      const expAmt = BigInt(expected.expectedSettlement.amountAtomic);
+      if (receiptAmt !== expAmt) {
+        throw authGuardError(
+          'Settlement Amount Mismatch',
+          receiptAmt > expAmt
+            ? 'Simulated settlement amount exceeds the expected mandate amount. Signing blocked.'
+            : 'Simulated settlement amount does not match the expected mandate amount. Signing blocked.',
+          'Stop and verify the mandate amount on-chain before signing.',
+          `Simulated receipt amountAtomic=${simReceipt.amountAtomic}, expected=${expected.expectedSettlement.amountAtomic}`,
+        );
+      }
+    }
+  }
+
+  const authEntries = sim.result?.auth ?? [];
+  let subInvocationCount = 0;
+  let tokenTransfer: PreSignTokenTransferSummary | undefined;
+
+  for (const entry of authEntries) {
+    const creds = entry?.credentials as
+      | {
+          type?: string;
+          address?: { address?: xdr.ScAddress };
+          addressV2?: { address?: xdr.ScAddress };
+        }
+      | undefined;
+
+    if (!creds || creds.type !== 'sorobanCredentialsSourceAccount') {
+      const requiredScAddr = creds?.addressV2?.address ?? creds?.address?.address;
+      let requiredAddress = 'unknown';
+      if (requiredScAddr) {
+        try {
+          requiredAddress = Address.fromScAddress(requiredScAddr).toString();
+        } catch {
+          requiredAddress = 'unreadable-address';
+        }
+      }
+
+      throw authGuardError(
+        'Role Signer Mismatch',
+        'Your wallet is not authorized for this action.',
+        requiredAddress !== 'unknown' && requiredAddress !== 'unreadable-address'
+          ? `Switch your Freighter / Varial wallet to the required Testnet role account (${requiredAddress}) and retry.`
+          : 'Switch to the required Testnet role wallet (issuer, merchant admin, or buyer) and try again.',
+        `Simulated ${expected.method} requires authorization from ${requiredAddress} (${creds?.type ?? 'non-source-account'}), but connected signer is ${expected.signerAddress}`,
+      );
+    }
+
+    const root = decodeAuthorizedContractFn(entry.rootInvocation, 'rootInvocation');
+    if (root.contractId !== expected.contractId || root.functionName !== expected.method) {
+      throw authGuardError(
+        'Unexpected Root Contract Authorization',
+        `Simulated transaction requests authorization for ${root.contractId}.${root.functionName} instead of RouteSeal ${expected.method}. Signing blocked.`,
+        'Do not sign this transaction. Refresh the page and verify the contract address.',
+        `Expected ${expected.contractId}.${expected.method}, got ${root.contractId}.${root.functionName}`,
+      );
+    }
+
+    subInvocationCount += root.subInvocations.length;
+
+    if (!isSettle) {
+      if (root.subInvocations.length > 0) {
+        throw authGuardError(
+          'Unexpected Nested Contract Authorization',
+          `${expected.method} must not authorize nested contract or token transfers. Signing blocked.`,
+          'Do not sign this transaction. Report this anomaly and inspect the Testnet contract.',
+          `Non-settlement method ${expected.method} included ${root.subInvocations.length} subInvocation(s)`,
+        );
+      }
+      continue;
+    }
+
+    // For settle_mandate: at most ONE leaf sub-invocation (allowedAsset.transfer) across the entire auth tree.
+    if (subInvocationCount > 1) {
+      throw authGuardError(
+        'Unexpected Multiple Sub-Invocations',
+        'Settlement may only authorize a single token transfer sub-invocation. Signing blocked.',
+        'Do not sign this transaction. Verify the RouteSeal contract ID and retry.',
+        `settle_mandate included ${subInvocationCount} total subInvocations`,
+      );
+    }
+
+    for (const sub of root.subInvocations) {
+      const parsedSub = decodeAuthorizedContractFn(sub, 'subInvocation');
+
+      if (parsedSub.subInvocations.length > 0) {
+        throw authGuardError(
+          'Unexpected Nested Sub-Invocation',
+          'Token transfer authorization contains unexpected deeper sub-invocations. Signing blocked.',
+          'Do not sign this transaction. Verify the configured Testnet asset contract.',
+          `SAC transfer subInvocation contained ${parsedSub.subInvocations.length} nested subInvocation(s)`,
+        );
+      }
+
+      if (parsedSub.contractId !== expectedAsset) {
+        throw authGuardError(
+          'Unexpected Token Contract Authorization',
+          'Settlement attempted to authorize a transfer on an unexpected contract. Signing blocked.',
+          'Do not sign this transaction. Only the allowlisted Testnet RSDEMO asset contract is permitted.',
+          `Expected subInvocation contract=${expectedAsset}, got ${parsedSub.contractId}`,
+        );
+      }
+
+      if (parsedSub.functionName !== 'transfer') {
+        throw authGuardError(
+          'Unexpected Token Function Authorization',
+          `Settlement attempted to authorize "${parsedSub.functionName}" instead of "transfer". Signing blocked.`,
+          'Do not sign this transaction. Only direct SAC transfer(from, to, amount) is permitted.',
+          `Expected subInvocation function="transfer", got "${parsedSub.functionName}"`,
+        );
+      }
+
+      if (parsedSub.args.length !== 3) {
+        throw authGuardError(
+          'Malformed Token Transfer Authorization',
+          'Simulated token transfer authorization has an unexpected argument count. Signing blocked.',
+          'Do not sign this transaction. Verify the mandate and retry.',
+          `Expected 3 arguments for transfer(from, to, amount), got ${parsedSub.args.length}`,
+        );
+      }
+
+      const from = decodeScValAddressArg(parsedSub.args[0], 'from');
+      const to = decodeScValAddressArg(parsedSub.args[1], 'to');
+      const amount = decodeScValPositiveBigIntArg(parsedSub.args[2], 'amount');
+
+      if (from !== expectedBuyer || from !== expected.signerAddress) {
+        throw authGuardError(
+          'Token Transfer Sender Mismatch',
+          'Simulated token transfer sender does not match the connected buyer wallet. Signing blocked.',
+          `Switch your wallet to the mandate buyer (${expectedBuyer}) and retry.`,
+          `transfer.from=${from}, expectedBuyer=${expectedBuyer}, signer=${expected.signerAddress}`,
+        );
+      }
+
+      if (expectedRecipient !== undefined && to !== expectedRecipient) {
+        throw authGuardError(
+          'Token Transfer Recipient Mismatch',
+          'Simulated token transfer destination does not match the verified mandate recipient. Signing blocked.',
+          'Do not sign this transaction. Compare the payout address against the supplier’s on-chain active recipient.',
+          `transfer.to=${to}, expectedRecipient=${expectedRecipient}`,
+        );
+      }
+
+      if (expectedAmountAtomic !== undefined) {
+        const expectedAmount = BigInt(expectedAmountAtomic);
+        if (amount > expectedAmount) {
+          throw authGuardError(
+            'Token Transfer Amount Exceeds Mandate',
+            'Simulated token transfer authorizes a higher amount than the mandate. Signing blocked.',
+            'Do not sign this transaction. Verify the on-chain mandate amount.',
+            `transfer.amount=${amount.toString(10)} > expectedAmount=${expectedAmount.toString(10)}`,
+          );
+        }
+        if (amount !== expectedAmount) {
+          throw authGuardError(
+            'Token Transfer Amount Mismatch',
+            'Simulated token transfer amount does not match the mandate amount. Signing blocked.',
+            'Do not sign this transaction. Verify the on-chain mandate amount.',
+            `transfer.amount=${amount.toString(10)} !== expectedAmount=${expectedAmount.toString(10)}`,
+          );
+        }
+      }
+
+      tokenTransfer = {
+        assetContractId: parsedSub.contractId,
+        from,
+        to,
+        amountAtomic: amount.toString(10),
+      };
+    }
+  }
+
+  return {
+    method: expected.method,
+    contractId: expected.contractId,
+    signer: expected.signerAddress,
+    movesFunds: isSettle,
+    disclosure: isSettle ? 'Transfers tokens now' : 'No funds reserved',
+    ...(tokenTransfer ? { tokenTransfer } : {}),
+    subInvocationCount,
+  };
+}
+
+function extractTransactionDataXdr(
+  txData: SorobanDataBuilder | xdr.SorobanTransactionData | string | undefined,
+): string | undefined {
+  if (!txData) return undefined;
+  if (typeof txData === 'string') return txData;
+  if (typeof (txData as SorobanDataBuilder).build === 'function') {
+    try {
+      return (txData as SorobanDataBuilder).build().toXDR('base64');
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof (txData as xdr.SorobanTransactionData).toXDR === 'function') {
+    try {
+      return (txData as xdr.SorobanTransactionData).toXDR('base64');
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function createArchivalRestoreError(
+  sim: rpc.Api.SimulateTransactionRestoreResponse,
+  method: string,
+): RouteSealMappedError {
+  const minResourceFee = String(sim.restorePreamble?.minResourceFee ?? '0');
+  const transactionDataXdr = extractTransactionDataXdr(sim.restorePreamble?.transactionData);
+  const message = `Archived Stellar Testnet persistent ledger entries require restoration via RestoreFootprintOp before ${method} can run.`;
+  const detail: ArchivalRestoreDetail = {
+    method,
+    minResourceFee,
+    ...(transactionDataXdr ? { transactionDataXdr } : {}),
+    simulationRestore: sim,
+    message,
+  };
+
+  return createRouteSealError({
+    layer: 'rpc-storage',
+    prdCode: 'ERR_STORAGE_UNAVAILABLE',
+    title: 'Archived Ledger Entry Requires Restoration',
+    message,
+    recommendedAction:
+      'Use "Restore Archived Entry" (RestoreFootprintOp) with any Stellar Testnet account, then retry.',
+    technicalDetails: `simulateTransaction(${method}) returned restorePreamble (minResourceFee=${minResourceFee})`,
+    archivalRestoreRequired: detail,
+  });
+}
+
+function extractRestorePreamble(simRestore: RestoreFootprintSource): {
+  minResourceFee: string;
+  transactionData: SorobanDataBuilder | xdr.SorobanTransactionData | string;
+} {
+  if (
+    typeof simRestore === 'object' &&
+    simRestore !== null &&
+    'restorePreamble' in simRestore &&
+    simRestore.restorePreamble
+  ) {
+    return {
+      minResourceFee: simRestore.restorePreamble.minResourceFee,
+      transactionData: simRestore.restorePreamble.transactionData,
+    };
+  }
+
+  if (typeof simRestore === 'object' && simRestore !== null && 'minResourceFee' in simRestore) {
+    const detail = simRestore as ArchivalRestoreDetail;
+    if (
+      detail.simulationRestore &&
+      typeof detail.simulationRestore === 'object' &&
+      'restorePreamble' in detail.simulationRestore &&
+      (detail.simulationRestore as { restorePreamble?: RestoreFootprintPreamble }).restorePreamble
+    ) {
+      const preamble = (detail.simulationRestore as { restorePreamble: RestoreFootprintPreamble })
+        .restorePreamble;
+      return {
+        minResourceFee: preamble.minResourceFee,
+        transactionData: preamble.transactionData,
+      };
+    }
+    if (detail.transactionDataXdr) {
+      return {
+        minResourceFee: detail.minResourceFee,
+        transactionData: detail.transactionDataXdr,
+      };
+    }
+  }
+
+  throw createRouteSealError({
+    layer: 'rpc-storage',
+    prdCode: 'ERR_STORAGE_UNAVAILABLE',
+    title: 'Missing Restoration Preamble',
+    message: 'Simulation response does not include a valid restorePreamble footprint.',
+    recommendedAction: 'Re-simulate the operation against Stellar Testnet RPC and try again.',
+    technicalDetails: 'restorePreamble.transactionData missing in RestoreFootprintSource',
+  });
+}
+
+/**
+ * Pure synchronous builder for a Soroban `RestoreFootprintOp` transaction from a
+ * simulation `restorePreamble` (`PROD-05`).
+ *
+ * Ensures `sorobanData.resourceFee` is at least `restorePreamble.minResourceFee` without
+ * double-counting when `TransactionBuilder.build()` adds `sorobanData.resourceFee` to `fee`.
+ */
+export function assembleRestoreFootprintTx(
+  sourceAccount: Account,
+  simRestore: RestoreFootprintSource,
+  networkPassphrase: string = DEFAULT_TESTNET_CONFIG.networkPassphrase,
+  opts?: BuildRestoreFootprintOptions,
+): Transaction {
+  const { minResourceFee, transactionData } = extractRestorePreamble(simRestore);
+  if (typeof minResourceFee !== 'string' || !/^\d+$/.test(minResourceFee.trim())) {
+    throw createRouteSealError({
+      layer: 'validation',
+      prdCode: 'ERR_STORAGE_UNAVAILABLE',
+      title: 'Invalid Restoration Resource Fee',
+      message: 'Simulation restorePreamble contained an invalid minResourceFee.',
+      recommendedAction: 'Re-simulate against Stellar Testnet RPC and try again.',
+      technicalDetails: `Invalid restorePreamble.minResourceFee="${String(minResourceFee)}"`,
+    });
+  }
+
+  let builtData: xdr.SorobanTransactionData;
+  try {
+    if (typeof transactionData === 'string') {
+      builtData = SorobanDataBuilder.fromXdr(transactionData);
+    } else if (typeof (transactionData as SorobanDataBuilder).build === 'function') {
+      builtData = (transactionData as SorobanDataBuilder).build();
+    } else {
+      builtData = transactionData as xdr.SorobanTransactionData;
+    }
+  } catch (err) {
+    throw createRouteSealError({
+      layer: 'rpc-storage',
+      prdCode: 'ERR_STORAGE_UNAVAILABLE',
+      title: 'Invalid Restoration Footprint',
+      message: 'Could not decode SorobanTransactionData from restorePreamble.',
+      recommendedAction: 'Re-simulate against Stellar Testnet RPC and try again.',
+      technicalDetails: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  const preambleFee = BigInt(minResourceFee.trim());
+  const existingFee =
+    typeof builtData.resourceFee === 'bigint'
+      ? builtData.resourceFee
+      : BigInt(builtData.resourceFee ?? 0);
+  const effectiveResourceFee = preambleFee > existingFee ? preambleFee : existingFee;
+
+  const sorobanData = new SorobanDataBuilder(builtData)
+    .setResourceFee(effectiveResourceFee)
+    .build();
+
+  return new TransactionBuilder(sourceAccount, {
+    fee: opts?.fee ?? BASE_FEE,
+    networkPassphrase,
+  })
+    .setSorobanData(sorobanData)
+    .addOperation(Operation.restoreFootprint({}))
+    .setTimeout(opts?.timeoutSeconds ?? DEFAULT_TX_TIMEOUT_SECS)
+    .build();
+}
+
 /**
  * Typed Stellar/Soroban Testnet client for RouteSeal.
  *
  * - Read-only queries run walletless via Soroban RPC simulation and Horizon.
  * - Mutating operations enforce Testnet passphrase + wallet signer verification,
- *   simulate and assemble footprints/auth trees, request a single wallet signature,
- *   submit ONCE without auto-retrying financial transactions, and poll to final status.
+ *   simulate and inspect the full Soroban auth tree (`PROD-07` Phase 1), assemble
+ *   footprints/auth trees, request a single wallet signature, submit ONCE without
+ *   auto-retrying financial transactions, and poll to final status.
  */
 export class RouteSealClient {
   readonly config: RouteSealAppConfig;
@@ -237,6 +880,7 @@ export class RouteSealClient {
   private readonly pollAttempts: number;
   private readonly pollIntervalMs: number;
   private readonly sleepFn: (ms: number) => Promise<void>;
+  private readonly onBeforeSign?: (summary: PreSignAuthSummary) => void | Promise<void>;
 
   constructor(options: RouteSealClientOptions = {}) {
     const config = options.config ?? DEFAULT_TESTNET_CONFIG;
@@ -251,6 +895,7 @@ export class RouteSealClient {
     this.pollAttempts = options.pollAttempts ?? DEFAULT_POLL_ATTEMPTS;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.sleepFn = options.sleep ?? defaultSleep;
+    this.onBeforeSign = options.onBeforeSign;
   }
 
   setWallet(wallet: WalletAdapter | null): void {
@@ -491,6 +1136,7 @@ export class RouteSealClient {
         bytes32HexToScVal(params.identityDigest, 'identityDigest'),
       ],
       () => undefined,
+      { onBeforeSign: params.onBeforeSign },
     );
   }
 
@@ -500,6 +1146,7 @@ export class RouteSealClient {
       'accept_merchant',
       [bytes32HexToScVal(params.merchantId, 'merchantId')],
       (retval) => decodeMerchant(this.requireReturnVal(retval, 'accept_merchant')),
+      { onBeforeSign: params.onBeforeSign },
     );
   }
 
@@ -513,6 +1160,7 @@ export class RouteSealClient {
         u64ToScVal(params.proposalNonce, 'proposalNonce'),
       ],
       (retval) => decodeRouteProposal(this.requireReturnVal(retval, 'propose_route')),
+      { onBeforeSign: params.onBeforeSign },
     );
   }
 
@@ -525,6 +1173,7 @@ export class RouteSealClient {
         u64ToScVal(params.proposalNonce, 'proposalNonce'),
       ],
       (retval) => decodeMerchant(this.requireReturnVal(retval, 'approve_route')),
+      { onBeforeSign: params.onBeforeSign },
     );
   }
 
@@ -534,6 +1183,7 @@ export class RouteSealClient {
       'revoke_merchant',
       [bytes32HexToScVal(params.merchantId, 'merchantId')],
       () => undefined,
+      { onBeforeSign: params.onBeforeSign },
     );
   }
 
@@ -568,6 +1218,7 @@ export class RouteSealClient {
         u64ToScVal(params.expiresAt, 'expiresAt'),
       ],
       (retval) => decodeBytes32Hex(this.requireReturnVal(retval, 'create_mandate'), 'mandateId'),
+      { onBeforeSign: params.onBeforeSign },
     );
   }
 
@@ -577,6 +1228,7 @@ export class RouteSealClient {
       'cancel_mandate',
       [bytes32HexToScVal(params.mandateId, 'mandateId')],
       (retval) => decodeMandate(this.requireReturnVal(retval, 'cancel_mandate')),
+      { onBeforeSign: params.onBeforeSign },
     );
   }
 
@@ -586,19 +1238,94 @@ export class RouteSealClient {
       'expire_mandate',
       [bytes32HexToScVal(params.mandateId, 'mandateId')],
       (retval) => decodeMandate(this.requireReturnVal(retval, 'expire_mandate')),
+      { onBeforeSign: params.onBeforeSign },
     );
+  }
+
+  /**
+   * Simulates `settle_mandate` without requesting a wallet signature and returns
+   * the verified `PreSignAuthSummary` (`PROD-07` Phase 1) so UI review cards can
+   * display exact `buyer`, `recipient`, `amountAtomic`, and `'Transfers tokens now'`
+   * before opening Freighter / Varial.
+   */
+  async previewSettlementAuth(
+    signerAddress: string,
+    mandateId: string,
+    expectedRecipient: string | null,
+    opts?: Omit<SettleMandateOptions, 'onBeforeSign'>,
+  ): Promise<PreSignAuthSummary> {
+    assertTestnetConfig(this.config);
+    assertValidSignerAccount(signerAddress);
+
+    const contract = new Contract(this.config.contractId);
+    const dummySource = new Account(signerAddress, '0');
+    const rawTx = new TransactionBuilder(dummySource, {
+      fee: BASE_FEE,
+      networkPassphrase: this.config.networkPassphrase,
+    })
+      .addOperation(
+        contract.call(
+          'settle_mandate',
+          bytes32HexToScVal(mandateId, 'mandateId'),
+          optionAddressToScVal(expectedRecipient, 'expectedRecipient'),
+        ),
+      )
+      .setTimeout(30)
+      .build();
+
+    let sim: rpc.Api.SimulateTransactionResponse;
+    try {
+      sim = await this.rpcServer.simulateTransaction(rawTx);
+    } catch (err) {
+      throw createRouteSealError(
+        mapRouteSealError(err, {
+          method: 'settle_mandate',
+          sacContractId: this.config.allowedAssetContractId,
+        }),
+      );
+    }
+
+    if (isSimulationErrorResponse(sim)) {
+      throw createRouteSealError(
+        mapRouteSealError(sim, {
+          method: 'settle_mandate',
+          sacContractId: this.config.allowedAssetContractId,
+        }),
+      );
+    }
+
+    if (isSimulationRestoreResponse(sim)) {
+      throw createArchivalRestoreError(sim, 'settle_mandate');
+    }
+
+    return inspectSimulatedAuthTree(sim, {
+      contractId: this.config.contractId,
+      method: 'settle_mandate',
+      signerAddress,
+      allowedAssetContractId: this.config.allowedAssetContractId,
+      expectedSettlement: {
+        buyer: opts?.expectedBuyer ?? signerAddress,
+        ...(expectedRecipient !== null ? { recipient: expectedRecipient } : {}),
+        ...(opts?.expectedAmountAtomic !== undefined
+          ? { amountAtomic: opts.expectedAmountAtomic }
+          : {}),
+        assetContractId: opts?.expectedAssetContractId ?? this.config.allowedAssetContractId,
+      },
+    });
   }
 
   /**
    * Executes atomic buyer-authorized mandate settlement (`settle_mandate`).
    * Passes `expected_recipient: Option<Address>` for defense-in-depth / SG-01 on-chain assertion;
    * actual transfer destination is always immutable on-chain `mandate.recipient` (DEC-02).
+   * Inspects the full simulated Soroban auth tree + nested SAC `transfer` BEFORE signing (`PROD-07`).
    * Never auto-retries submission after requesting a signature.
    */
   async settleMandate(
     signerAddress: string,
     mandateId: string,
     expectedRecipient: string | null,
+    opts?: SettleMandateOptions,
   ): Promise<TxSubmissionResult<SettlementReceipt>> {
     // T-30: block settlement if on-chain token decimals mismatch configured decimals
     await this.getAssetDecimals({ verifyAgainstConfig: true });
@@ -611,6 +1338,83 @@ export class RouteSealClient {
         optionAddressToScVal(expectedRecipient, 'expectedRecipient'),
       ],
       (retval) => decodeSettlementReceipt(this.requireReturnVal(retval, 'settle_mandate')),
+      {
+        onBeforeSign: opts?.onBeforeSign,
+        expectedSettlement: {
+          buyer: opts?.expectedBuyer ?? signerAddress,
+          ...(expectedRecipient !== null ? { recipient: expectedRecipient } : {}),
+          ...(opts?.expectedAmountAtomic !== undefined
+            ? { amountAtomic: opts.expectedAmountAtomic }
+            : {}),
+          assetContractId: opts?.expectedAssetContractId ?? this.config.allowedAssetContractId,
+        },
+      },
+    );
+  }
+
+  /**
+   * Builds an unsigned Soroban `RestoreFootprintOp` transaction from a simulation
+   * `restorePreamble` (`PROD-05`), ready for 1-click wallet signing on Stellar Testnet.
+   */
+  async buildRestoreFootprintTx(
+    simRestore: RestoreFootprintSource,
+    signerAddress: string,
+    opts?: BuildRestoreFootprintOptions,
+  ): Promise<Transaction> {
+    assertTestnetConfig(this.config);
+    assertValidSignerAccount(signerAddress);
+    let sourceAccount: Account;
+    try {
+      sourceAccount = await this.rpcServer.getAccount(signerAddress);
+    } catch (err) {
+      throw createRouteSealError(
+        mapRouteSealError(err, {
+          method: 'restore_footprint',
+          sacContractId: this.config.allowedAssetContractId,
+        }),
+      );
+    }
+
+    return assembleRestoreFootprintTx(
+      sourceAccount,
+      simRestore,
+      this.config.networkPassphrase,
+      {
+        timeoutSeconds: this.txTimeoutSeconds,
+        ...opts,
+      },
+    );
+  }
+
+  /**
+   * Signs and submits a single `RestoreFootprintOp` transaction to restore archived
+   * Stellar Testnet persistent ledger entries (`PROD-05`). Moves zero funds.
+   */
+  async restoreArchivedFootprint(
+    simRestore: RestoreFootprintSource,
+    signerAddress: string,
+    opts?: BuildRestoreFootprintOptions,
+  ): Promise<TxSubmissionResult<void>> {
+    assertValidSignerAccount(signerAddress);
+    const wallet = await this.assertWalletReadyForSigner(signerAddress);
+    const tx = await this.buildRestoreFootprintTx(simRestore, signerAddress, opts);
+    const beforeSign = opts?.onBeforeSign ?? this.onBeforeSign;
+    if (beforeSign) {
+      await beforeSign({
+        method: 'restore_footprint',
+        contractId: this.config.contractId,
+        signer: signerAddress,
+        movesFunds: false,
+        disclosure: 'No funds reserved',
+        subInvocationCount: 0,
+      });
+    }
+    return this.signSubmitAndPollOnce(
+      wallet,
+      signerAddress,
+      tx,
+      'restore_footprint',
+      () => undefined,
     );
   }
 
@@ -714,12 +1518,7 @@ export class RouteSealClient {
     }
 
     if (isSimulationRestoreResponse(sim)) {
-      throw createRouteSealError(
-        mapRouteSealError(
-          `Archived ledger entry requires restoreFootprint before ${method} can run.`,
-          { method, isSacCall, sacContractId: this.config.allowedAssetContractId },
-        ),
-      );
+      throw createArchivalRestoreError(sim, method);
     }
 
     if (!sim.result?.retval) {
@@ -782,6 +1581,10 @@ export class RouteSealClient {
     method: string,
     args: xdr.ScVal[],
     decodeReturn: (retval: xdr.ScVal | undefined) => T,
+    opts?: {
+      onBeforeSign?: (summary: PreSignAuthSummary) => void | Promise<void>;
+      expectedSettlement?: ExpectedAuthInspection['expectedSettlement'];
+    },
   ): Promise<TxSubmissionResult<T>> {
     assertValidSignerAccount(signerAddress);
     const wallet = await this.assertWalletReadyForSigner(signerAddress);
@@ -829,15 +1632,21 @@ export class RouteSealClient {
     }
 
     if (isSimulationRestoreResponse(sim)) {
-      throw createRouteSealError(
-        mapRouteSealError(
-          `Archived ledger entries require restoration before submitting ${method}.`,
-          { method, sacContractId: this.config.allowedAssetContractId },
-        ),
-      );
+      throw createArchivalRestoreError(sim, method);
     }
 
-    this.assertSimulatedAuthMatchesSigner(sim, signerAddress, method);
+    const authSummary = inspectSimulatedAuthTree(sim, {
+      contractId: this.config.contractId,
+      method,
+      signerAddress,
+      allowedAssetContractId: this.config.allowedAssetContractId,
+      ...(opts?.expectedSettlement ? { expectedSettlement: opts.expectedSettlement } : {}),
+    });
+
+    const beforeSign = opts?.onBeforeSign ?? this.onBeforeSign;
+    if (beforeSign) {
+      await beforeSign(authSummary);
+    }
 
     const assembledTx = rpc.assembleTransaction(rawTx, sim).build();
     return this.signSubmitAndPollOnce(
@@ -847,54 +1656,6 @@ export class RouteSealClient {
       method,
       (finalRetval) => decodeReturn(finalRetval ?? sim.result?.retval),
     );
-  }
-
-  /**
-   * Verifies that Soroban simulation did not require authorization from a different
-   * role address (`Config.issuer`, `pending.admin`, `merchant.admin`, or `mandate.buyer`)
-   * than the connected transaction `signerAddress`. Blocks wrong-role signing BEFORE
-   * `wallet.signTransaction` is ever invoked.
-   */
-  private assertSimulatedAuthMatchesSigner(
-    sim: rpc.Api.SimulateTransactionSuccessResponse,
-    signerAddress: string,
-    method: string,
-  ): void {
-    const authEntries = sim.result?.auth ?? [];
-    for (const entry of authEntries) {
-      const creds = entry?.credentials as
-        | {
-            type?: string;
-            address?: { address?: xdr.ScAddress };
-            addressV2?: { address?: xdr.ScAddress };
-          }
-        | undefined;
-      if (!creds || creds.type === 'sorobanCredentialsSourceAccount') {
-        continue;
-      }
-
-      const requiredScAddr = creds.addressV2?.address ?? creds.address?.address;
-      let requiredAddress = 'unknown';
-      if (requiredScAddr) {
-        try {
-          requiredAddress = Address.fromScAddress(requiredScAddr).toString();
-        } catch {
-          requiredAddress = 'unreadable-address';
-        }
-      }
-
-      throw createRouteSealError({
-        layer: 'wallet',
-        prdCode: 'ERR_NOT_AUTHORIZED',
-        title: 'Role Signer Mismatch',
-        message: 'Your wallet is not authorized for this action.',
-        recommendedAction:
-          requiredAddress !== 'unknown' && requiredAddress !== 'unreadable-address'
-            ? `Switch your Freighter / Varial wallet to the required Testnet role account (${requiredAddress}) and retry.`
-            : 'Switch to the required Testnet role wallet (issuer, merchant admin, or buyer) and try again.',
-        technicalDetails: `Simulated ${method} requires authorization from ${requiredAddress} (${creds.type ?? 'non-source-account'}), but connected signer is ${signerAddress}`,
-      });
-    }
   }
 
   private async signSubmitAndPollOnce<T>(

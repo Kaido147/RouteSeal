@@ -10,6 +10,7 @@ import {
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
+import { formatAtomicToDecimal } from '../amount/index.ts';
 import {
   DEFAULT_TESTNET_CONFIG,
   explorerContractUrl,
@@ -18,6 +19,15 @@ import {
   type RouteSealAppConfig,
 } from '../config.ts';
 import {
+  addressToScVal,
+  bytes32HexToScVal,
+  decodeContractConfig,
+  decodeMandate,
+  decodeMerchant,
+  decodeOptionalInvoiceIndex,
+  decodeSettlementReceipt,
+} from '../contract/scval.ts';
+import {
   InvoiceValidationError,
   bytesToHex,
   computeInvoiceDigest,
@@ -25,13 +35,12 @@ import {
 } from '../invoice/index.ts';
 import {
   deriveMandateStatus,
+  type ArchivalNotice,
   type ContractConfig,
   type DerivedMandateStatus,
   type InvoiceIndex,
   type Mandate,
-  type MandateStatus,
   type Merchant,
-  type MerchantStatus,
   type RouteSealUiError,
   type SettlementReceipt,
   type TxEvidenceSource,
@@ -139,13 +148,15 @@ interface EnvelopeInspection {
 }
 
 type SimReadResult =
-  | { kind: 'ok'; value: unknown }
+  | { kind: 'ok'; retval: xdr.ScVal | null }
   | { kind: 'not-found'; contractErrorCode: number; message: string }
   | { kind: 'contract-error'; contractErrorCode: number; message: string }
+  | { kind: 'archived'; method: string; minResourceFee: string | null; message: string }
   | { kind: 'rpc-error'; message: string };
 
 /**
- * Pure integer decimal formatter for atomic token amounts (no floating point).
+ * Pure integer decimal formatter for atomic token amounts (no floating point),
+ * delegating directly to the shared `formatAtomicToDecimal` helper (`PROD-10`).
  */
 export function formatAtomicAmount(amountAtomic: string, decimals: number): string {
   const trimmed = amountAtomic.trim();
@@ -153,229 +164,24 @@ export function formatAtomicAmount(amountAtomic: string, decimals: number): stri
     return amountAtomic;
   }
   const negative = trimmed.startsWith('-');
-  const digits = negative ? trimmed.slice(1) : trimmed;
-  if (decimals <= 0) {
-    return negative ? `-${digits}` : digits;
+  const unsigned = negative ? trimmed.slice(1) : trimmed;
+  const clampedDecimals = decimals <= 0 ? 0 : decimals;
+  try {
+    const formatted = formatAtomicToDecimal(unsigned, clampedDecimals);
+    return negative ? `-${formatted}` : formatted;
+  } catch {
+    return amountAtomic;
   }
-  const padded = digits.padStart(decimals + 1, '0');
-  const intPart = padded.slice(0, padded.length - decimals);
-  const fracPart = padded.slice(padded.length - decimals);
-  return `${negative ? '-' : ''}${intPart}.${fracPart}`;
 }
 
-function hexToUint8Array(hex: string): Uint8Array {
-  const normalized = hex.trim().toLowerCase();
-  const out = new Uint8Array(normalized.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = Number.parseInt(normalized.slice(i * 2, i * 2 + 2), 16);
-  }
-  return out;
-}
-
-function toHex32(value: unknown, field: string): string {
-  if (value instanceof Uint8Array) {
-    const hex = bytesToHex(value);
-    if (!HEX_64_RE.test(hex)) {
-      throw new Error(`Expected 32 bytes for ${field}, got ${value.length} bytes.`);
-    }
-    return hex.toLowerCase();
-  }
-  if (typeof value === 'string' && HEX_64_RE.test(value.trim())) {
-    return value.trim().toLowerCase();
-  }
-  throw new Error(`Invalid bytes32 representation for ${field}.`);
-}
-
-function toOptionalHex32(value: unknown, field: string): string | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  return toHex32(value, field);
-}
-
-function toNumberRequired(value: unknown, field: string): number {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'bigint') {
-    return Number(value);
-  }
-  if (typeof value === 'string' && /^[0-9]+$/.test(value.trim())) {
-    return Number(value.trim());
-  }
-  throw new Error(`Invalid numeric value for ${field}.`);
-}
-
-function toOptionalNumber(value: unknown, field: string): number | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  return toNumberRequired(value, field);
-}
-
-function toAtomicString(value: unknown, field: string): string {
-  if (typeof value === 'bigint') {
-    return value.toString(10);
-  }
-  if (typeof value === 'number' && Number.isSafeInteger(value)) {
-    return String(value);
-  }
-  if (typeof value === 'string' && /^-?[0-9]+$/.test(value.trim())) {
-    return value.trim();
-  }
-  throw new Error(`Invalid atomic integer value for ${field}.`);
-}
-
-function toAddressString(value: unknown, field: string): string {
-  if (typeof value === 'string' && value.length > 0) {
-    return value;
-  }
-  if (value && typeof (value as { toString?: () => string }).toString === 'function') {
-    const str = String(value);
-    if (/^[GC][A-Z2-7]{55}$/.test(str)) {
-      return str;
-    }
-  }
-  throw new Error(`Invalid Stellar address for ${field}.`);
-}
-
-function decodeMerchantStatus(raw: unknown): MerchantStatus {
-  const unwrapped = Array.isArray(raw) ? raw[0] : raw;
-  if (unwrapped === 1 || unwrapped === 1n || unwrapped === 'Active') return 'Active';
-  if (unwrapped === 2 || unwrapped === 2n || unwrapped === 'Revoked') return 'Revoked';
-  throw new Error(`Unknown MerchantStatus value: ${String(raw)}`);
-}
-
-function decodeMandateStatus(raw: unknown): MandateStatus {
-  const unwrapped = Array.isArray(raw) ? raw[0] : raw;
-  if (unwrapped === 1 || unwrapped === 1n || unwrapped === 'Active') return 'Active';
-  if (unwrapped === 2 || unwrapped === 2n || unwrapped === 'Settled') return 'Settled';
-  if (unwrapped === 3 || unwrapped === 3n || unwrapped === 'Cancelled') return 'Cancelled';
-  if (unwrapped === 4 || unwrapped === 4n || unwrapped === 'Expired') return 'Expired';
-  throw new Error(`Unknown MandateStatus value: ${String(raw)}`);
-}
-
-function asRecord(value: unknown, name: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error(`Expected struct object for ${name}.`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function decodeContractConfig(raw: unknown): ContractConfig {
-  const obj = asRecord(raw, 'Config');
+function buildArchivalNotice(method: string, minResourceFee: string | null): ArchivalNotice {
   return {
-    issuer: toAddressString(obj.issuer, 'Config.issuer'),
-    allowedAsset: toAddressString(obj.allowed_asset ?? obj.allowedAsset, 'Config.allowed_asset'),
-    schemaVersion: toNumberRequired(
-      obj.schema_version ?? obj.schemaVersion,
-      'Config.schema_version',
-    ),
-  };
-}
-
-function decodeMerchant(raw: unknown): Merchant {
-  const obj = asRecord(raw, 'Merchant');
-  return {
-    merchantId: toHex32(obj.merchant_id ?? obj.merchantId, 'Merchant.merchant_id'),
-    issuer: toAddressString(obj.issuer, 'Merchant.issuer'),
-    admin: toAddressString(obj.admin, 'Merchant.admin'),
-    identityDigest: toHex32(obj.identity_digest ?? obj.identityDigest, 'Merchant.identity_digest'),
-    activeRecipient: toAddressString(
-      obj.active_recipient ?? obj.activeRecipient,
-      'Merchant.active_recipient',
-    ),
-    routeVersion: toNumberRequired(obj.route_version ?? obj.routeVersion, 'Merchant.route_version'),
-    status: decodeMerchantStatus(obj.status),
-    createdLedger: toNumberRequired(
-      obj.created_ledger ?? obj.createdLedger,
-      'Merchant.created_ledger',
-    ),
-    updatedLedger: toNumberRequired(
-      obj.updated_ledger ?? obj.updatedLedger,
-      'Merchant.updated_ledger',
-    ),
-  };
-}
-
-function decodeMandate(raw: unknown): Mandate {
-  const obj = asRecord(raw, 'Mandate');
-  return {
-    mandateId: toHex32(obj.mandate_id ?? obj.mandateId, 'Mandate.mandate_id'),
-    buyer: toAddressString(obj.buyer, 'Mandate.buyer'),
-    merchantId: toHex32(obj.merchant_id ?? obj.merchantId, 'Mandate.merchant_id'),
-    invoiceKey: toHex32(obj.invoice_key ?? obj.invoiceKey, 'Mandate.invoice_key'),
-    invoiceDigest: toHex32(obj.invoice_digest ?? obj.invoiceDigest, 'Mandate.invoice_digest'),
-    asset: toAddressString(obj.asset, 'Mandate.asset'),
-    amountAtomic: toAtomicString(obj.amount_atomic ?? obj.amountAtomic, 'Mandate.amount_atomic'),
-    recipient: toAddressString(obj.recipient, 'Mandate.recipient'),
-    routeVersion: toNumberRequired(obj.route_version ?? obj.routeVersion, 'Mandate.route_version'),
-    expiresAt: toNumberRequired(obj.expires_at ?? obj.expiresAt, 'Mandate.expires_at'),
-    createdLedger: toNumberRequired(
-      obj.created_ledger ?? obj.createdLedger,
-      'Mandate.created_ledger',
-    ),
-    createdAt: toNumberRequired(obj.created_at ?? obj.createdAt, 'Mandate.created_at'),
-    status: decodeMandateStatus(obj.status),
-    settledLedger: toOptionalNumber(
-      obj.settled_ledger ?? obj.settledLedger,
-      'Mandate.settled_ledger',
-    ),
-    settledAt: toOptionalNumber(obj.settled_at ?? obj.settledAt, 'Mandate.settled_at'),
-  };
-}
-
-function decodeInvoiceIndex(raw: unknown): InvoiceIndex | null {
-  if (raw === null || raw === undefined) {
-    return null;
-  }
-  const obj = asRecord(raw, 'InvoiceIndex');
-  return {
-    buyer: toAddressString(obj.buyer, 'InvoiceIndex.buyer'),
-    merchantId: toHex32(obj.merchant_id ?? obj.merchantId, 'InvoiceIndex.merchant_id'),
-    invoiceKey: toHex32(obj.invoice_key ?? obj.invoiceKey, 'InvoiceIndex.invoice_key'),
-    activeMandate: toOptionalHex32(
-      obj.active_mandate ?? obj.activeMandate,
-      'InvoiceIndex.active_mandate',
-    ),
-    settledMandate: toOptionalHex32(
-      obj.settled_mandate ?? obj.settledMandate,
-      'InvoiceIndex.settled_mandate',
-    ),
-    revision: toNumberRequired(obj.revision, 'InvoiceIndex.revision'),
-  };
-}
-
-function decodeReceipt(raw: unknown): SettlementReceipt {
-  const obj = asRecord(raw, 'SettlementReceipt');
-  return {
-    mandateId: toHex32(obj.mandate_id ?? obj.mandateId, 'SettlementReceipt.mandate_id'),
-    merchantId: toHex32(obj.merchant_id ?? obj.merchantId, 'SettlementReceipt.merchant_id'),
-    invoiceDigest: toHex32(
-      obj.invoice_digest ?? obj.invoiceDigest,
-      'SettlementReceipt.invoice_digest',
-    ),
-    buyer: toAddressString(obj.buyer, 'SettlementReceipt.buyer'),
-    recipient: toAddressString(obj.recipient, 'SettlementReceipt.recipient'),
-    routeVersion: toNumberRequired(
-      obj.route_version ?? obj.routeVersion,
-      'SettlementReceipt.route_version',
-    ),
-    asset: toAddressString(obj.asset, 'SettlementReceipt.asset'),
-    amountAtomic: toAtomicString(
-      obj.amount_atomic ?? obj.amountAtomic,
-      'SettlementReceipt.amount_atomic',
-    ),
-    settledLedger: toNumberRequired(
-      obj.settled_ledger ?? obj.settledLedger,
-      'SettlementReceipt.settled_ledger',
-    ),
-    settledAt: toNumberRequired(obj.settled_at ?? obj.settledAt, 'SettlementReceipt.settled_at'),
-    issuer: toAddressString(obj.issuer, 'SettlementReceipt.issuer'),
-    identityDigestSnapshot: toHex32(
-      obj.identity_digest_snapshot ?? obj.identityDigestSnapshot,
-      'SettlementReceipt.identity_digest_snapshot',
-    ),
+    archived: true,
+    method,
+    minResourceFee,
+    message: `This Stellar Testnet persistent ledger entry (${method}) is archived and cannot be read until restored.`,
+    recoveryHint:
+      'Any Stellar Testnet account can restore this archived entry by submitting a Soroban RestoreFootprintOp transaction (no wallet is required to view verification status). Once restored, retry verification.',
   };
 }
 
@@ -422,18 +228,19 @@ async function simulateContractRead(
       rpc.Api.isSimulationRestore(sim) ||
       ('restorePreamble' in sim && Boolean((sim as { restorePreamble?: unknown }).restorePreamble))
     ) {
+      const preamble = (sim as { restorePreamble?: { minResourceFee?: string } }).restorePreamble;
+      const minResourceFee =
+        typeof preamble?.minResourceFee === 'string' ? preamble.minResourceFee : null;
       return {
-        kind: 'rpc-error',
-        message: `Archived ledger entry requires restoreFootprint before ${method} can be read.`,
+        kind: 'archived',
+        method,
+        minResourceFee,
+        message: `Archived Testnet persistent ledger entry requires RestoreFootprintOp before ${method} can be read.`,
       };
     }
 
-    const retval = sim.result?.retval;
-    if (!retval) {
-      return { kind: 'ok', value: null };
-    }
-
-    return { kind: 'ok', value: scValToNative(retval) };
+    const retval = sim.result?.retval ?? null;
+    return { kind: 'ok', retval };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { kind: 'rpc-error', message };
@@ -575,6 +382,7 @@ function buildBaseResult(
     explorerTxUrl: null,
     explorerContractUrl: explorerContractUrl(cfg.contractId, cfg.explorerBaseUrl),
     rpcRetentionNotice: null,
+    archivalNotice: null,
     recomputedInvoiceKey: null,
     recomputedInvoiceDigest: null,
     commitmentMatched: null,
@@ -674,13 +482,30 @@ export async function verifyMandateProof(
   const rpcServer: VerifierRpcClient =
     deps.rpcServer ?? new rpc.Server(cfg.rpcUrl, { allowHttp: false });
   const fetchFn: VerifierFetchFn = deps.fetch ?? globalThis.fetch.bind(globalThis);
-  const mandateIdBytes = hexToUint8Array(normalizedMandateId);
+  const mandateIdScVal = bytes32HexToScVal(normalizedMandateId, 'mandateId');
 
   // 2. Read authoritative Contract Config and Mandate in parallel
   const [configSim, mandateSim] = await Promise.all([
     simulateContractRead(rpcServer, cfg, 'get_config', []),
-    simulateContractRead(rpcServer, cfg, 'get_mandate', [xdr.ScVal.scvBytes(mandateIdBytes)]),
+    simulateContractRead(rpcServer, cfg, 'get_mandate', [mandateIdScVal]),
   ]);
+
+  if (configSim.kind === 'archived') {
+    const notice = buildArchivalNotice(configSim.method, configSim.minResourceFee);
+    result.verdict = 'UNVERIFIABLE';
+    result.summary =
+      'Cannot verify on-chain state because a required Testnet persistent ledger entry is archived. Any Stellar Testnet account can restore it via RestoreFootprintOp.';
+    result.archivalNotice = notice;
+    result.rpcRetentionNotice = `${notice.message} ${notice.recoveryHint}`;
+    result.checks.push({
+      id: 'contract-config',
+      label: 'Contract configuration',
+      status: 'fail',
+      detail: `${notice.message} ${notice.recoveryHint}`,
+    });
+    result.error = makeStorageError('Archived Testnet entry', notice.message, configSim.message);
+    return result;
+  }
 
   if (configSim.kind === 'rpc-error') {
     result.verdict = 'UNVERIFIABLE';
@@ -721,7 +546,10 @@ export async function verifyMandateProof(
 
   let contractConfig: ContractConfig;
   try {
-    contractConfig = decodeContractConfig(configSim.value);
+    if (!configSim.retval || configSim.retval.type === 'scvVoid') {
+      throw new Error('get_config() returned empty ScVal.');
+    }
+    contractConfig = decodeContractConfig(configSim.retval);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     result.verdict = 'UNVERIFIABLE';
@@ -761,6 +589,23 @@ export async function verifyMandateProof(
   });
 
   // Handle get_mandate outcome
+  if (mandateSim.kind === 'archived') {
+    const notice = buildArchivalNotice(mandateSim.method, mandateSim.minResourceFee);
+    result.verdict = 'UNVERIFIABLE';
+    result.summary =
+      'Cannot verify on-chain state because the Testnet persistent Mandate entry is archived. Any Stellar Testnet account can restore it via RestoreFootprintOp.';
+    result.archivalNotice = notice;
+    result.rpcRetentionNotice = `${notice.message} ${notice.recoveryHint}`;
+    result.checks.push({
+      id: 'mandate-record',
+      label: 'On-chain mandate record',
+      status: 'fail',
+      detail: `${notice.message} ${notice.recoveryHint}`,
+    });
+    result.error = makeStorageError('Archived Testnet entry', notice.message, mandateSim.message);
+    return result;
+  }
+
   if (mandateSim.kind === 'rpc-error') {
     result.verdict = 'UNVERIFIABLE';
     result.summary =
@@ -821,7 +666,10 @@ export async function verifyMandateProof(
 
   let mandate: Mandate;
   try {
-    mandate = decodeMandate(mandateSim.value);
+    if (!mandateSim.retval || mandateSim.retval.type === 'scvVoid') {
+      throw new Error('get_mandate() returned empty ScVal.');
+    }
+    mandate = decodeMandate(mandateSim.retval);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     result.verdict = 'UNVERIFIABLE';
@@ -848,20 +696,50 @@ export async function verifyMandateProof(
   });
 
   // 3. Read Merchant, InvoiceIndex, and (if Settled) SettlementReceipt in parallel
-  const merchantIdBytes = hexToUint8Array(mandate.merchantId);
-  const invoiceKeyBytes = hexToUint8Array(mandate.invoiceKey);
+  const merchantIdScVal = bytes32HexToScVal(mandate.merchantId, 'merchantId');
+  const invoiceKeyScVal = bytes32HexToScVal(mandate.invoiceKey, 'invoiceKey');
 
   const [merchantSim, invoiceIndexSim, receiptSim] = await Promise.all([
-    simulateContractRead(rpcServer, cfg, 'get_merchant', [xdr.ScVal.scvBytes(merchantIdBytes)]),
+    simulateContractRead(rpcServer, cfg, 'get_merchant', [merchantIdScVal]),
     simulateContractRead(rpcServer, cfg, 'get_invoice_index', [
-      Address.fromString(mandate.buyer).toScVal(),
-      xdr.ScVal.scvBytes(merchantIdBytes),
-      xdr.ScVal.scvBytes(invoiceKeyBytes),
+      addressToScVal(mandate.buyer, 'buyer'),
+      merchantIdScVal,
+      invoiceKeyScVal,
     ]),
     mandate.status === 'Settled'
-      ? simulateContractRead(rpcServer, cfg, 'get_receipt', [xdr.ScVal.scvBytes(mandateIdBytes)])
+      ? simulateContractRead(rpcServer, cfg, 'get_receipt', [mandateIdScVal])
       : Promise.resolve<SimReadResult | null>(null),
   ]);
+
+  const archivedDependent =
+    merchantSim.kind === 'archived'
+      ? merchantSim
+      : invoiceIndexSim.kind === 'archived'
+        ? invoiceIndexSim
+        : receiptSim !== null && receiptSim.kind === 'archived'
+          ? receiptSim
+          : null;
+
+  if (archivedDependent !== null) {
+    const notice = buildArchivalNotice(archivedDependent.method, archivedDependent.minResourceFee);
+    result.verdict = 'UNVERIFIABLE';
+    result.summary =
+      'Cannot complete on-chain proof verification because a required Testnet persistent ledger entry is archived. Any Stellar Testnet account can restore it via RestoreFootprintOp.';
+    result.archivalNotice = notice;
+    result.rpcRetentionNotice = `${notice.message} ${notice.recoveryHint}`;
+    result.checks.push({
+      id: 'dependent-state-reads',
+      label: 'Merchant, invoice index & receipt reads',
+      status: 'fail',
+      detail: `${notice.message} ${notice.recoveryHint}`,
+    });
+    result.error = makeStorageError(
+      'Archived Testnet entry',
+      notice.message,
+      archivedDependent.message,
+    );
+    return result;
+  }
 
   if (
     merchantSim.kind === 'rpc-error' ||
@@ -895,9 +773,9 @@ export async function verifyMandateProof(
   }
 
   let merchant: Merchant | null = null;
-  if (merchantSim.kind === 'ok' && merchantSim.value !== null) {
+  if (merchantSim.kind === 'ok' && merchantSim.retval !== null && merchantSim.retval.type !== 'scvVoid') {
     try {
-      merchant = decodeMerchant(merchantSim.value);
+      merchant = decodeMerchant(merchantSim.retval);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       result.verdict = 'UNVERIFIABLE';
@@ -911,7 +789,7 @@ export async function verifyMandateProof(
   let invoiceIndex: InvoiceIndex | null = null;
   if (invoiceIndexSim.kind === 'ok') {
     try {
-      invoiceIndex = decodeInvoiceIndex(invoiceIndexSim.value);
+      invoiceIndex = decodeOptionalInvoiceIndex(invoiceIndexSim.retval ?? undefined);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       result.verdict = 'UNVERIFIABLE';
@@ -1089,9 +967,9 @@ export async function verifyMandateProof(
 
   // Decode and cross-check SettlementReceipt
   let receipt: SettlementReceipt | null = null;
-  if (receiptSim && receiptSim.kind === 'ok' && receiptSim.value !== null) {
+  if (receiptSim && receiptSim.kind === 'ok' && receiptSim.retval !== null && receiptSim.retval.type !== 'scvVoid') {
     try {
-      receipt = decodeReceipt(receiptSim.value);
+      receipt = decodeSettlementReceipt(receiptSim.retval);
     } catch (err) {
       hasFailure = true;
       const message = err instanceof Error ? err.message : String(err);
@@ -1223,7 +1101,7 @@ export async function verifyMandateProof(
       fetchFn,
       cfg,
       mandateId: normalizedMandateId,
-      mandateIdBytes,
+      mandateIdScVal,
       receipt,
       txHashParam: normalizedTxHashParam,
     });
@@ -1383,7 +1261,7 @@ interface TxResolutionParams {
   fetchFn: VerifierFetchFn;
   cfg: RouteSealAppConfig;
   mandateId: string;
-  mandateIdBytes: Uint8Array;
+  mandateIdScVal: xdr.ScVal;
   receipt: SettlementReceipt;
   txHashParam: string | null;
 }
@@ -1400,7 +1278,7 @@ interface TxResolutionOutcome {
 async function resolveAndVerifyTransactionHash(
   params: TxResolutionParams,
 ): Promise<TxResolutionOutcome> {
-  const { rpcServer, fetchFn, cfg, mandateId, mandateIdBytes, receipt, txHashParam } = params;
+  const { rpcServer, fetchFn, cfg, mandateId, mandateIdScVal, receipt, txHashParam } = params;
   const settledLedger = receipt.settledLedger;
 
   let health: VerifierHealthResponse | null = null;
@@ -1422,7 +1300,7 @@ async function resolveAndVerifyTransactionHash(
   if (withinRpcRetention) {
     try {
       const topic0 = xdr.ScVal.scvSymbol('mandate_settled').toXDR('base64');
-      const topic1 = xdr.ScVal.scvBytes(mandateIdBytes).toXDR('base64');
+      const topic1 = mandateIdScVal.toXDR('base64');
 
       const eventsRes = await rpcServer.getEvents({
         startLedger: settledLedger,
