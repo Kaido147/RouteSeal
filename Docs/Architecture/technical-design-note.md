@@ -624,3 +624,77 @@ All external platform claims in this design note were verified via `stellar-rave
 7. **Explicitly Unverified External Claims (`[UNVERIFIED]`):**
    - **`[UNVERIFIED]` Fystack December 2026 Stellar Wallet / Sandbox API (`PRD §12.3`, `FR-25`, `SG-08`):** `stellarDocs.search_docs({ query: "Fystack" })` returned `soft-empty` (no official Stellar developer docs coverage). Endpoint capabilities, Soroban signing support, and sponsor-track eligibility remain unverified externally.
    - **`[UNVERIFIED]` Exact Build Your Bridge Hackathon Submission Cutoff Time & Track Rules (`PRD Header`, `§16.4`):** Must be verified directly in the live Stellar Passport organizer portal (`https://demo.stellarpassport.xyz/hackathons/build-your-bridge-hackathon`).
+
+---
+
+## 9. Track A — Non-Authoritative Workspace & Edge API Addendum (Approved `2026-12-20`)
+
+> **Preservation Note:** Sections 1–8 above remain authoritative for `RouteSealContract v1` (`contracts/routeseal/`), canonicalization (`DEC-03`), SAC settlement (`§4`), and walletless `/verify/:id` (`§6.3`). This section specifies the approved **Track A** non-authoritative web application layer (`HACK-01`–`HACK-06`) layered strictly outside the on-chain trust boundary.
+
+### 9.1 Component Topology & Trust Boundary (`HACK-01`, `HACK-02`)
+
+```text
++----------------------------------+       +------------------------------------------+
+| Business Owner / Guest Buyer     |       | Public Verifier (/verify/:id)            |
+| Browser (React 19 + Vite SPA)    |       | (Zero Login, Zero Wallet, Zero App DB)   |
++-------+------------------+-------+       +--------------------+---------------------+
+        |                  |                                    |
+  JWT   | Same-Origin      | Sign XDR (Freighter / Varial)      | Read-Only JSON-RPC
+  Auth  | /api/* (Hono)    | (require_auth + nested SAC)        | + Horizon Fallback
+        v                  v                                    v
++-------+----------+     +----------------------------------------------------+
+| CF Worker Free   |     | Stellar Testnet RPC (soroban-testnet.stellar.org)  |
+| (Static Assets + |     |   -> RouteSealContract v1 (Authoritative State)    |
+|  Hono API)       |     |   -> RSDEMO SAC (Direct Atomic Token Transfer)     |
++-------+----------+     +----------------------------------------------------+
+        |  ^  (Read-Only RPC Verification for POST /api/sync/*)
+        v  |
++-------+----------+     +----------------------------------------------------+
+| Neon Postgres    |     | Neon Auth (Managed Better Auth, EdDSA JWKS)        |
+| Free (FORCE RLS) |     | (Offloads Email+Password / OAuth off CF Worker)    |
++------------------+     +----------------------------------------------------+
+```
+
+- **Zero Custody / Zero Signing Keys:** Neither the Cloudflare Worker nor Neon Postgres ever generates, stores, or signs with Stellar secret keys.
+- **Zero `/verify/:id` Dependency:** `/verify/:id` ([web/src/lib/verifier/verifier.ts](../../web/src/lib/verifier/verifier.ts)) never calls `/api/*` or Neon Postgres (`SG-05`, `I-10`).
+- **Unverified Resource Assumptions (`HACK-01`):** Estimated Cloudflare Workers CPU (`<10 ms` Free limit) and Neon Free compute (`100 CU-hours/mo`, `1 GB`) are treated as **assumptions until measured** during the mandatory **`H1` Deployed Integration Check** on live deployed infrastructure.
+
+### 9.2 Neon Auth & Deployed JWT Verification (`HACK-02`)
+
+- **Client Flow:** SPA authenticates via `@neondatabase/auth` against `NEON_AUTH_BASE_URL` (with both local dev and deployed `*.workers.dev` origins registered in Neon Auth Trusted Domains) and sends `Authorization: Bearer <jwt>` to same-origin `/api/*`.
+- **Worker Verification:** Hono middleware verifies every authenticated request using `jose` (`createRemoteJWKSet(new URL(env.NEON_AUTH_JWKS_URL))` + `jwtVerify(token, jwks, { algorithms: ['EdDSA'], issuer: env.NEON_AUTH_ISSUER })`), enforcing valid signature, `iss`, `exp`, and non-empty `sub`.
+- **Deployed Verification Gate:** Actual Neon Auth signup/login, JWT issuance, JWKS key fetch/cache, `iss`/`exp` validation, and session refresh/expiration MUST be verified on the **deployed Cloudflare Worker** (not solely `wrangler dev`).
+
+### 9.3 Minimal 6-Table Schema, Identity Separation & `FORCE RLS` (`HACK-03`, `HACK-04`)
+
+| Table | Isolation / Key | Purpose & Key Columns |
+|---|---|---|
+| `neon_auth.user` | Managed by Neon Auth | Web2 login identity (`id`, `email`, `name`). |
+| `business_profiles` | `owner_user_id UNIQUE` (`FORCE RLS`) | Off-chain website profile: `business_name`, optional `linked_wallet_address` (`G...`, declared for UI convenience only), optional `merchant_id_hex` (linked reference to an on-chain merchant), `last_synced_ledger`, timestamps. |
+| `contacts` | `owner_user_id` (`FORCE RLS`) | Saved suppliers & customers: `id`, `kind` (`supplier` \| `buyer`), `display_name`, `email`, `wallet_address`, `merchant_id_hex`, `notes`, `created_at`. |
+| `invoices` | `owner_user_id` (`FORCE RLS`) | Structured invoices: `id`, `request_id` (`UNIQUE` ≥128-bit opaque token), `contact_id`, `merchant_id_hex`, `supplier_invoice_id`, `normalized_invoice_id`, `invoice_key_hex`, `invoice_digest_hex`, `buyer_address`, `expected_recipient`, `asset_contract`, `amount_atomic` (`TEXT`), `memo`, `expires_at` (`BIGINT`), `status`, `mandate_id_hex`, timestamps. |
+| `payments_cache` | `mandate_id_hex PK` (RPC-verified only) | Non-authoritative mirror of verified on-chain `Mandate` + `SettlementReceipt` + `tx_hash`, `onchain_status`, `tx_state` (`submitted` \| `pending_confirmation` \| `verified_settlement` \| `unknown`), `created_ledger`, `settled_ledger`, `verified_at`. |
+| `tx_submissions` | `tx_hash PK`, `owner_user_id` (nullable for guest `/pay`) | Submission log: `invoice_id`, `mandate_id_hex`, `action`, `tx_state`, `ledger`, `error_code`, `created_at`, `verified_at`. |
+
+- **Serverless RLS Enforcement:** The Worker connects as a `NOBYPASSRLS` Postgres role (`routeseal_app`). Standalone `@neondatabase/serverless` HTTP calls on tenant tables are **forbidden**; all tenant queries execute inside a single `withUserHttpTx(userId, queries)` batch (`sql.transaction([sql\`SELECT set_config('app.current_user_id', ${userId}, true)\`, ...queries])`) against `ENABLE` + `FORCE ROW LEVEL SECURITY` policies (`owner_user_id = NULLIF(current_setting('app.current_user_id', true), '')`).
+- **Public `/pay/:requestId` Field Projection (`HACK-04`):** Public reads return **only** `request_id`, `merchant_id_hex`, `supplier_business_name` (labeled off-chain), `supplier_invoice_id`, `invoice_key_hex`, `invoice_digest_hex`, `buyer_address`, `expected_recipient`, `asset_contract`, `amount_atomic`, `memo`, `expires_at`, `status`, and `mandate_id_hex` for non-draft invoices (`status != 'draft'`). Drafts, emails, contacts, internal notes, and all mutations strictly require authenticated `owner_user_id` match.
+- **Four-Layer Identity Invariant (`HACK-03`):** Creating a `business_profiles` row or setting `linked_wallet_address` never marks a business as an attested on-chain merchant. Only a live on-chain `get_merchant(merchant_id)` returning `MerchantStatus::Active` (signed by `Config.issuer` + `Merchant.admin`) confers merchant payment authority.
+
+### 9.4 Bounded No-Cron Payment History & Anti-Spoofing Sync (`HACK-04`, `HACK-05`)
+
+1. **`POST /api/sync/tx` (Instant Verification — Owner or Guest on `/pay/:requestId`):**
+   - Validates `txHash` (64-hex) and optional `requestId`; ignores all caller-supplied amounts, recipients, or settled flags.
+   - Calls `rpc.getTransaction(txHash)`:
+     - `NOT_FOUND` → returns `tx_state: 'submitted'` (or `'unknown'` if past tx `maxTime`).
+     - `FAILED` → records failure in `tx_submissions` (`tx_state: 'unknown'` / failed error code).
+     - `SUCCESS` → verifies `envelopeXdr` invoked `RouteSealContract`, fetches 1-ledger `rpc.getEvents` (`[tx.ledger, tx.ledger + 1)`) filtered to `txHash`, reads `get_mandate` + `get_receipt` via read-only `simulateTransaction`, and asserts `receipt.settled_ledger == tx.ledger` before writing `tx_state: 'verified_settlement'`.
+   - **Guest-Sync Binding Check:** When syncing a guest `/pay/:requestId` transaction, the Worker MUST verify that the on-chain `Mandate`'s `(merchant_id, invoice_key)` (or `mandate_id`) matches the target `invoices` row before updating `invoices.status` or `invoices.mandate_id_hex` — preventing unrelated blockchain transactions from marking an invoice paid or associating with another business.
+2. **`POST /api/sync/refresh` (Bounded On-Demand Catch-Up — Authenticated Owner Only):**
+   - Queries `rpc.getHealth()` (`oldestLedger`, `latestLedger`) and executes **1 bounded `rpc.getEvents` call** (`limit <= 100`, `startLedger = max(last_synced_ledger + 1, oldestLedger)`, supporting explicit `cursor` continuation if `events.length === 100`), filtering to the owner's `linked_wallet_address` or `merchant_id_hex`, cross-checking touched mandates via `get_mandate`/`get_receipt`, and updating `last_synced_ledger`.
+   - If `last_synced_ledger + 1 < oldestLedger`, returns `{ gapDetected: true, oldestLedger }` so the UI explicitly discloses 7-day RPC retention pruning.
+   - **Explicit Non-Claim:** This model is a bounded hackathon convenience cache, **not** a comprehensive blockchain indexer.
+
+### 9.5 Client Pre-Sign Auth-Tree Inspection & Archival Recovery (`PROD-05`, `PROD-07`)
+
+- Before invoking `wallet.signTransaction`, `web/src/lib/contract/client.ts` parses the simulated `SorobanAuthorizationEntry` tree and surfaces exact `buyer`, `recipient`, `amount`, and `"No funds reserved"` / `"Transfers tokens now"` intent to the user.
+- If simulation returns `restorePreamble`, `client.ts` offers a 1-click `RestoreFootprintOp` recovery flow instead of dead-ending on `ERR_STORAGE_UNAVAILABLE`.

@@ -979,3 +979,46 @@ These public references support implementation choices and comparison with prior
 ## Appendix C — One-Minute Product Summary
 
 **RouteSeal** is a merchant-payment authorization protocol on Stellar. A trusted issuer recognizes a supplier's receiving account; the buyer approves a precise invoice, route, asset, amount and expiry; Soroban checks these again during buyer-signed settlement. If receiving instructions are manipulated, revoked or changed, the old authorization cannot silently redirect the payment. The project also provides an independently verifiable record showing which approval led to an actual payment. The hackathon edition uses mocked company identities and testnet funds and does not claim to prevent fraud outside the RouteSeal flow.
+
+---
+
+## Appendix D — Track A Hackathon Release Addendum (v1.1, Approved `2026-12-20`)
+
+> **Preservation Note:** Sections 1–18 and Appendices A–C above remain the intact P0 protocol baseline. This addendum records the approved **Track A Hackathon Release** product layer designed to deliver one complete, realistic daily business payment experience on Stellar Testnet (`RSDEMO`) without altering `RouteSealContract v1`, weakening any invariant (`I-01`–`I-10`), or expanding into an enterprise SaaS platform.
+
+### D.1 Approved Track A Workspace Scope (Single Business-Owner Role)
+
+In addition to the P0 protocol screens (`/`, `/issuer`, `/supplier`, `/pay/:requestId`, `/mandates/:id`, `/verify/:id`), Track A adds a lightweight, non-authoritative business workspace:
+
+- **Account Registration & Login (`/login`, `/signup`):** Simple Email + Password and optional OAuth login via **Neon Auth** (strictly separate from Stellar wallet signing; `HACK-02`).
+- **Business Profile & Onboarding (`/app/onboarding`, `/app/settings`):** Single **Business Owner** workspace storing off-chain business name, optional linked Testnet `G...` wallet, optional linked `merchant_id`, and 1-click `Add RSDEMO Trustline` (`submitChangeTrust`).
+- **Business Dashboard (`/app/dashboard`):** At-a-glance KPIs (Awaiting Payment, Paid on Testnet, Saved Contacts), Action Queue, and recent payment activity.
+- **Saved Contacts (`/app/contacts`):** Named customers and suppliers with live Testnet RPC `get_merchant` verification badges (`Verified Payout Account v1`).
+- **Invoice Management (`/app/invoices`, `/app/invoices/new`):** Structured invoices (`Draft`, `Sent`, `Approved`, `Paid`, `Outdated Route`, `Expired`, `Cancelled`) computing canonical RFC 8785 JCS `invoice_digest` & `invoice_key` and generating shareable `/pay/:requestId` links (retaining `#p=` fragment fallback).
+- **Searchable Payment History (`/app/payments`):** Filterable history backed by RPC-verified `payments_cache`, paired with client-side `@media print` receipts (linking to `/verify/:id`) and formula-sanitized CSV exports.
+- **Role-Switching Boundary:** Default workspace uses **one Business Owner role**. Role switching is exposed only where needed to demonstrate RouteSeal's security guarantees: `/issuer` (Demo Issuer attestation & `v1 → v2` route rotation) and `/pay/:requestId` (guest or second-wallet buyer checkout).
+
+### D.2 Four Distinct Identity Layers (Mandatory Product & UI Rule — `HACK-03`)
+
+Every screen and API response MUST distinguish these four concepts and never conflate them:
+1. **Website Business Profile:** Off-chain account display name and workspace settings. Creating a website account **does not** create or imply an attested on-chain merchant.
+2. **Linked Wallet:** A user-declared Stellar Testnet `G...` public address saved for UI convenience.
+3. **Attested On-Chain Merchant:** An active `Merchant` record in `RouteSealContract` attested via `Config.issuer` (`propose_merchant`) + `Merchant.admin` (`accept_merchant`).
+4. **Demo Issuer:** The immutable Testnet `Config.issuer` address (always labeled `"Demo issuer attested"`).
+
+### D.3 Public vs. Private Payment Request Data (`HACK-04`)
+
+- **Publicly readable on `/pay/:requestId`** (read-only for non-draft invoices): `request_id`, `merchant_id_hex`, off-chain `supplier_business_name`, `supplier_invoice_id`, `invoice_key_hex`, `invoice_digest_hex`, `buyer_address`, `expected_recipient`, `asset_contract`, `amount_atomic`, `memo`, `expires_at`, `status`, and `mandate_id_hex`.
+- **Strictly private (owner-only):** Draft invoices (`status = 'draft'`), `owner_user_id`, saved `contacts`, customer emails, internal notes, and all create/edit/delete mutations. A public `request_id` is an unguessable reference, never authorization to edit records.
+- **Guest sync protection:** Guest payment sync (`POST /api/sync/tx`) verifies every transaction directly against Stellar Testnet RPC and matches on-chain `(merchant_id, invoice_key)` / `mandate_id` strictly to the target invoice so unrelated or spoofed transactions can never mark an invoice paid.
+
+### D.4 Payment History Statuses & Non-Authoritative Limitations (`HACK-05`)
+
+- Track A uses a **bounded no-cron history model** (`POST /api/sync/tx` + on-demand `POST /api/sync/refresh`), which is **not** a comprehensive chain indexer.
+- UI and API MUST explicitly distinguish: **`Submitted`**, **`Pending Confirmation`**, **`Verified Settlement`**, and **`Unknown`**.
+- Out-of-band transactions require clicking Refresh (bounded to `100` events per request within public SDF Testnet RPC's ~7-day `120,960`-ledger retention window); detected pruning gaps MUST be disclosed in the UI.
+- **`/verify/:id` remains 100% walletless, login-less, and DB-independent**, reading solely from Stellar Testnet RPC + Horizon fallback (`DEC-11`, `I-10`).
+
+### D.5 Explicitly Deferred Production Features (Track B — Out of Hackathon Scope)
+
+Deferred until post-hackathon evolution: multi-user org invites & 5-role RBAC, TOTP MFA / SAML / SCIM, classic `M-of-N` multisig co-signing queues, `C...` Passkey Smart Wallets & relayers, 24/7 or Cron indexers, commercial Archive RPC / Galexie backfills, R2/S3 PDF uploads & WORM audit archives, email/SMS/ERP integrations, `RouteSealContract v2`, and Mainnet / real-money / KYB / GDPR compliance launch.

@@ -155,3 +155,73 @@
     - Frontend `src/lib/errors/` parses `Error(Contract, #code)` XDR into the exact PRD §10.2 buyer-facing messages **and** maps host `Error(Auth, ...)` traps → `ERR_NOT_AUTHORIZED`, host SAC transfer simulation traps during `settle_mandate` → `ERR_TOKEN_TRANSFER`, and RPC archival/network errors → `ERR_STORAGE_UNAVAILABLE`.
   - *Option B (Add `token.balance(&buyer) < amount` Pre-check Inside `settle_mandate`):* Returns typed `RouteSealError::TokenTransferFailed` (`16`) cleanly on insufficient buyer balance, while missing/frozen SAC trustlines still host-trap and roll back atomically.
 - **Approved Decision (2026-12-18):** **Option A + `token.balance(&buyer)` pre-check.**
+
+---
+
+## Track A — Hackathon Release Addendum (`HACK-01` .. `HACK-06`, Approved `2026-12-20`)
+
+> **Governance Note:** Historical baseline decisions `DEC-01` through `DEC-14` above are preserved verbatim. The decisions below record the approved **Track A (Hackathon Release)** evolution — adding a minimal, non-authoritative `$0/mo` business workspace layer atop the **unchanged `RouteSealContract v1`** on Stellar Testnet (`RSDEMO`) while explicitly deferring enterprise production features (**Track B**). Every security invariant (`I-01`–`I-10`), zero-escrow guarantee, and walletless `/verify/:id` guarantee remains strictly intact.
+
+### `HACK-01` — Minimal `$0/mo` 2-Service Stack & Deployed Integration Check Gate
+- **Decision:** Use **Cloudflare Workers (with Static Assets) Free + Neon Free (Postgres + Neon Auth Managed Better Auth)** as the single Track A development and public hackathon stack (`2` services total; zero R2, zero KV, zero background Cron).
+- **Mandatory Measurement & Validation Gate (User Amendment #4):** All estimated Cloudflare Workers CPU times (`10 ms` Free cap), Neon Free compute/storage usage (`100 CU-hours/mo`, `1 GB`), migration effort, and resource consumption MUST be treated as **unverified assumptions until measured**. A small **Deployed Integration Check** on the live Cloudflare Worker + Neon Free instance is mandatory at the end of **`H1`** before building the full **`H2`** business workspace.
+- **Approved Decision (2026-12-20):** **Approved** (subject to `H1` deployed integration check).
+
+### `HACK-02` — Authentication (Neon Auth) & Strict Separation from Wallet Authorization
+- **Decision:** Use **Neon Auth (Managed Better Auth)** for simple single-owner account registration/login (Email + Password and optional OAuth), verified in the Cloudflare Worker via stateless **EdDSA (Ed25519) JWKS (`jose`)** validation.
+- **Mandatory Auth Validation & Boundary (User Amendment #3):**
+  1. Validate actual Neon Auth client integration, JWT issuance, JWKS verification, `iss` (issuer), `exp` (expiration), and session refresh/expiry behavior on the **deployed Cloudflare Worker** — never relying solely on local `wrangler dev` simulation.
+  2. **Website login is strictly separate from Stellar wallet authorization.** A valid Neon Auth session grants access *only* to off-chain workspace convenience data; it NEVER holds Stellar secret keys, NEVER signs Soroban transactions, and NEVER substitutes for `require_auth()` in `RouteSealContract`.
+- **Approved Decision (2026-12-20):** **Approved** (pending `H1` deployed integration verification).
+
+### `HACK-03` — Four-Layer Business & Blockchain Identity Model
+- **Decision (User Amendment #5):** RouteSeal MUST explicitly separate and label four distinct identity layers across all database schemas, API responses, and UI screens:
+  1. **Website Business Profile:** Off-chain account workspace (`business_profiles`: business name, display metadata). Creating a website account **never** creates or implies an attested on-chain merchant.
+  2. **Linked Wallet:** A user-declared Stellar Testnet `G...` public address saved for UI convenience (`business_profiles.linked_wallet_address`). Linking a wallet does not prove on-chain merchant attestation or grant spending power.
+  3. **Attested On-Chain Merchant:** An active `Merchant` record in `RouteSealContract` created only after `Config.issuer` calls `propose_merchant` and `pending.admin` calls `accept_merchant` (`I-06`, `I-07`).
+  4. **Demo Issuer:** The immutable `Config.issuer` Stellar address on Testnet that attests merchants and approves route rotations (always disclosed as `"Demo issuer attested"`).
+- **Approved Decision (2026-12-20):** **Approved.**
+
+### `HACK-04` — Public Payment Requests (`/pay/:requestId`) & Anti-Spoofing Guest Sync *(Amends `DEC-10`)*
+- **Amendment to `DEC-10`:** Extend `/pay/:requestId` with non-authoritative Neon Postgres persistence (`invoices`) while retaining `#p=<base64url>` fragment fallback and mandatory live browser RPC `get_merchant(merchant_id)` tamper verification.
+- **Mandatory Scoping & Security Rules (User Amendment #2):**
+  1. **Exact Publicly Accessible Fields (Read-Only on `/pay/:requestId` for `status IN ('sent', 'approved', 'settled', 'expired', 'cancelled')`):** `request_id`, `merchant_id_hex`, `supplier_business_name` (clearly labeled off-chain display name), `supplier_invoice_id`, `invoice_key_hex`, `invoice_digest_hex`, `buyer_address`, `expected_recipient`, `asset_contract`, `amount_atomic`, `memo`, `expires_at`, `status`, `mandate_id_hex`.
+  2. **Strictly Private Fields (Owner-Only via `owner_user_id` + `FORCE RLS`):** Draft invoices (`status = 'draft'`), `owner_user_id`, internal contact directory (`contacts`), customer emails, internal notes, and all create/edit/delete/cancel-draft mutations.
+  3. **Unguessable Reference Only:** `request_id` (≥128-bit random opaque token) grants read-only access to the public fields above — NEVER authorization to edit or delete any record.
+  4. **Anti-Spoofing Guest Sync:** Guest `POST /api/sync/tx` MUST NOT trust caller-supplied statuses or associate arbitrary blockchain transactions with an invoice or business. The Worker must independently verify `txHash` against Stellar Testnet RPC (`getTransaction` + 1-ledger `getEvents` + `get_mandate` + `get_receipt`), confirm the transaction targeted `RouteSealContract`, and match on-chain `(merchant_id, invoice_key)` / `mandate_id` strictly to the target invoice before updating `payments_cache` or `invoices.status`.
+- **Approved Decision (2026-12-20):** **Approved.**
+
+### `HACK-05` — Bounded No-Cron Payment History Model & Status Taxonomy
+- **Decision (User Amendment #1):** Use a minimal no-cron payment history model — instant **`POST /api/sync/tx`** after browser submission plus an on-demand **`POST /api/sync/refresh`** button (`1` bounded `rpc.getEvents` call, `limit <= 100`, clamped to `getHealth().oldestLedger`).
+- **Explicit Non-Claims & Documented Limitations:**
+  - This model **does NOT claim comprehensive or continuous blockchain indexing**.
+  - **Discovery limitations:** Out-of-band CLI or third-party-wallet transactions do not appear until the user clicks Refresh; Refresh scans at most `100` events per request within public SDF Testnet RPC's rolling `120,960`-ledger (~7-day) retention window (with explicit pagination/continuation cursor if `events.length === 100`).
+  - **Missed transactions & RPC pruning:** If `last_synced_ledger + 1 < getHealth().oldestLedger`, the API MUST return `gapDetected: true` and the UI MUST disclose that historical events older than ~7 days may be missing from the cache (while `/verify/:id` remains independently verifiable by `mandate_id`).
+  - **Mandatory 4-State Transaction Taxonomy:** Every tracked submission/payment MUST explicitly distinguish:
+    1. **`Submitted`** — Signed tx accepted by RPC (`PENDING`/`DUPLICATE`), awaiting ledger inclusion.
+    2. **`Pending Confirmation`** — Included or awaiting final `getTransaction` / `get_mandate` verification (or active unpaid mandate awaiting buyer settlement).
+    3. **`Verified Settlement`** — Confirmed on-chain `MandateSettled` event + matching `get_receipt` + `Mandate.status == Settled` at `tx.ledger`.
+    4. **`Unknown`** — RPC timeout, `NOT_FOUND` prior to `maxTime` expiry, or pruned ledger where finality cannot be confirmed without re-querying.
+- **Approved Decision (2026-12-20):** **Approved.**
+
+### `HACK-06` — Track A (`H0`–`H4`) vs. Track B Deferred Production Boundary (`PROD-01`–`PROD-14` Mapping)
+- **Decision:** Freeze `RouteSealContract v1` unchanged throughout Track A (`H0`–`H4`) and explicitly defer enterprise/Mainnet capabilities (**Track B**) to long-term evolution:
+
+| Ref ID | Topic | Track A Disposition | Track A Scope (Implement Now) | Track B Scope (Deferred — Do NOT Build Now) |
+|---|---|---|---|---|
+| `PROD-01` | Auth & RBAC | **Simplified** (`HACK-02`) | Neon Auth (Email+Password / OAuth), single Business Owner role | 5-role org RBAC, TOTP MFA, SAML/SCIM |
+| `PROD-02` | Backend & DB | **Simplified** (`HACK-01`) | CF Workers/Assets Free + Neon Free (`$0/mo`, 2 services) | R2, KV, Cron, Paid Edge, Node 22 VPC |
+| `PROD-03` | Tenant Isolation | **Simplified** | `NOBYPASSRLS` + `FORCE RLS` (`withUserHttpTx`) + `tx_submissions` | Hash-chained WORM audit & S3 Object Lock |
+| `PROD-04` | Payment History | **Simplified** (`HACK-05`) | `POST /api/sync/tx` + bounded `POST /api/sync/refresh` | 5-min Cron, 24/7 indexer, Archive RPC / Galexie |
+| `PROD-05` | TTL & Archival | **Simplified** | Client `RestoreFootprintOp` + archival prompt (`H0`) | Daily TTL audit cron & KMS keeper |
+| `PROD-06` | Public Verifier | **Implemented Now** | 100% walletless, DB-independent `/verify/:id` preserved | Commercial Archive RPC Tier-2 adapter |
+| `PROD-07` | Auth-Tree & `C...` | **Simplified** | Phase 1 client `SorobanAuthorizationEntry` summary (`H0`) | `C...` Passkey Smart Wallets + Relayer |
+| `PROD-08` | Contract `v2` | **Deferred** | `RouteSealContract v1` 100% frozen (61 Rust tests intact) | Immutable `v2` (multi-asset, admin rotation, salts) |
+| `PROD-09` | UX & Terminology | **Implemented Now** | Plain-language labels, complete UX states, disclosures | Enterprise 4-zone multi-team admin console |
+| `PROD-10` | Client Hygiene | **Implemented Now** | Wire `changeTrust`, dedup decoders, clean wallet-kit, `wrangler.jsonc` | Full monorepo package extraction |
+| `PROD-11` | Invoices & `/pay` | **Simplified** (`HACK-04`) | Structured Neon invoices + guest `/pay/:requestId` + `#p=` fallback | R2 PDF file uploads & email reminders |
+| `PROD-12` | Team Multisig | **Deferred** | Single-signer `G...` Freighter/Varial wallets | Classic `M-of-N` partial-XDR co-signing queue |
+| `PROD-13` | Exports & Receipts | **Implemented Now** | Client-side `@media print` receipt + formula-sanitized CSV | Live Xero/QuickBooks OAuth ERP sync |
+| `PROD-14` | Mainnet Gate | **Guardrail Active** | `assertTestnetConfig` hard-lock, `RSDEMO`, synthetic demo entities | Mainnet legal/KYB/GDPR DPIA & sanctions screening |
+
+- **Approved Decision (2026-12-20):** **Approved.**
