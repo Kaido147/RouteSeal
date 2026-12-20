@@ -222,4 +222,50 @@ describe('api/src/auth/jwt — Neon Auth EdDSA JWKS verification', () => {
     });
     expect(badTokenRes.status).toBe(401);
   });
+
+  it('normalizes trailing slash on configured issuer without weakening exact issuer validation', async () => {
+    const validToken = await new SignJWT({ email: 'owner@acme.test' })
+      .setProtectedHeader({ alg: 'EdDSA', typ: 'JWT' })
+      .setIssuer(TEST_ISSUER)
+      .setSubject('user_trailing_slash')
+      .setIssuedAt()
+      .setExpirationTime('15m')
+      .sign(validPrivateKey);
+
+    const verified = await verifyNeonAuthJwt(validToken, {
+      jwksUrl: TEST_JWKS_URL,
+      issuer: `${TEST_ISSUER}/`,
+      verificationKey: validPublicKey,
+    });
+    expect(verified.userId).toBe('user_trailing_slash');
+    expect(verified.issuer).toBe(TEST_ISSUER);
+
+    const wrongIssToken = await new SignJWT({})
+      .setProtectedHeader({ alg: 'EdDSA', typ: 'JWT' })
+      .setIssuer('https://evil.example.com')
+      .setSubject('user_trailing_slash')
+      .setIssuedAt()
+      .setExpirationTime('15m')
+      .sign(validPrivateKey);
+
+    await expect(
+      verifyNeonAuthJwt(wrongIssToken, {
+        jwksUrl: TEST_JWKS_URL,
+        issuer: `${TEST_ISSUER}/`,
+        verificationKey: validPublicKey,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('rejects Better Auth opaque session tokens with 401 INVALID_TOKEN', async () => {
+    const app = buildTestApp();
+    const res = await app.request('/protected', {
+      headers: { Authorization: 'Bearer opaque_session_token_123' },
+    });
+
+    expect(res.status).toBe(401);
+    const body = (await res.json()) as { error: { code: string; reason: string } };
+    expect(body.error.code).toBe('UNAUTHORIZED');
+    expect(body.error.reason).toBe('INVALID_TOKEN');
+  });
 });

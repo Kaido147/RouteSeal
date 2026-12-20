@@ -44,10 +44,11 @@ export class AuthVerificationError extends Error {
 const remoteJwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
 function getCachedRemoteJwks(jwksUrl: string): ReturnType<typeof createRemoteJWKSet> {
-  const existing = remoteJwksCache.get(jwksUrl);
+  const normalizedUrl = jwksUrl.trim();
+  const existing = remoteJwksCache.get(normalizedUrl);
   if (existing) return existing;
-  const created = createRemoteJWKSet(new URL(jwksUrl));
-  remoteJwksCache.set(jwksUrl, created);
+  const created = createRemoteJWKSet(new URL(normalizedUrl));
+  remoteJwksCache.set(normalizedUrl, created);
   return created;
 }
 
@@ -110,20 +111,20 @@ export async function verifyNeonAuthJwt(
   token: string,
   options: NeonAuthVerifierOptions,
 ): Promise<AuthUser> {
-  if (!options.issuer || options.issuer.trim().length === 0) {
+  const normalizedIssuer = options.issuer ? options.issuer.trim().replace(/\/+$/, '') : '';
+  if (normalizedIssuer.length === 0) {
     throw new AuthVerificationError('INVALID_TOKEN', 'Auth issuer is not configured.');
   }
 
-  const keyOrJwks = options.verificationKey ?? getCachedRemoteJwks(options.jwksUrl);
-
   try {
+    const keyOrJwks = options.verificationKey ?? getCachedRemoteJwks(options.jwksUrl);
     const { payload } = await jwtVerify(token, keyOrJwks, {
       algorithms: ['EdDSA'],
-      issuer: options.issuer,
+      issuer: normalizedIssuer,
       requiredClaims: ['sub', 'exp'],
       clockTolerance: options.clockToleranceSeconds ?? 0,
     });
-    return parseAuthUserFromPayload(payload, options.issuer);
+    return parseAuthUserFromPayload(payload, normalizedIssuer);
   } catch (err) {
     if (err instanceof AuthVerificationError) {
       throw err;

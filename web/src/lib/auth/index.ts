@@ -82,10 +82,22 @@ function readIsDev(): boolean {
   return metaEnv?.DEV === true;
 }
 
+const COMPACT_JWS_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const JWT_EXPIRY_SKEW_SECONDS = 30;
+
+/**
+ * Returns true only for a 3-segment Compact JWS (`header.payload.signature` with
+ * non-empty base64url segments). Rejects Better Auth opaque session tokens and
+ * 2-segment signed cookie values so they are never sent as `/api/*` Bearer JWTs.
+ */
+export function isCompactJws(token: unknown): token is string {
+  return typeof token === 'string' && COMPACT_JWS_RE.test(token);
+}
+
 function parseJwtExpSeconds(token: string): number | null {
+  if (!isCompactJws(token)) return null;
   try {
     const parts = token.split('.');
-    if (parts.length !== 3) return null;
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
     const json = atob(padded);
@@ -97,9 +109,10 @@ function parseJwtExpSeconds(token: string): number | null {
 }
 
 function isTokenExpired(token: string, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
+  if (!isCompactJws(token)) return true;
   const exp = parseJwtExpSeconds(token);
   if (exp === null) return false;
-  return exp <= nowSeconds + 10;
+  return exp <= nowSeconds + JWT_EXPIRY_SKEW_SECONDS;
 }
 
 function extractUser(data: unknown): AuthUser | null {
@@ -136,14 +149,44 @@ function extractExpiresAt(data: unknown): number | null {
   return null;
 }
 
-function extractToken(data: unknown): string | null {
+function extractHeaderToken(response: Response, headerName: string): string | null {
+  const raw = response.headers.get(headerName);
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function extractBodyToken(data: unknown): string | null {
   if (!data || typeof data !== 'object') return null;
   const obj = data as Record<string, unknown>;
-  if (typeof obj.token === 'string' && obj.token.length > 0) return obj.token;
-  if (typeof obj.accessToken === 'string' && obj.accessToken.length > 0) return obj.accessToken;
+  if (typeof obj.token === 'string' && obj.token.trim().length > 0) return obj.token.trim();
+  if (typeof obj.accessToken === 'string' && obj.accessToken.trim().length > 0) {
+    return obj.accessToken.trim();
+  }
+  if (typeof obj.jwt === 'string' && obj.jwt.trim().length > 0) return obj.jwt.trim();
+  if (obj.session && typeof obj.session === 'object') {
+    const session = obj.session as Record<string, unknown>;
+    if (typeof session.token === 'string' && session.token.trim().length > 0) {
+      return session.token.trim();
+    }
+  }
   if (obj.data && typeof obj.data === 'object') {
     const inner = obj.data as Record<string, unknown>;
-    if (typeof inner.token === 'string' && inner.token.length > 0) return inner.token;
+    if (typeof inner.token === 'string' && inner.token.trim().length > 0) {
+      return inner.token.trim();
+    }
+    if (typeof inner.accessToken === 'string' && inner.accessToken.trim().length > 0) {
+      return inner.accessToken.trim();
+    }
+    if (typeof inner.jwt === 'string' && inner.jwt.trim().length > 0) {
+      return inner.jwt.trim();
+    }
+    if (inner.session && typeof inner.session === 'object') {
+      const innerSession = inner.session as Record<string, unknown>;
+      if (typeof innerSession.token === 'string' && innerSession.token.trim().length > 0) {
+        return innerSession.token.trim();
+      }
+    }
   }
   return null;
 }
@@ -177,12 +220,22 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
   const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
 
   let cachedSession: AuthSession | null = null;
-  let cachedToken: string | null = null;
+  // Strictly validated 3-part Compact JWS for RouteSeal `/api/*` Bearer auth.
+  let cachedJwt: string | null = null;
+  // Better Auth opaque session token used ONLY for Neon Auth endpoints (`/token`,
+  // `/get-session`, `/sign-out`) as a fallback when browsers block 3rd-party cookies.
+  let cachedSessionToken: string | null = null;
+  let inFlightTokenPromise: Promise<string | null> | null = null;
+  let sessionGeneration = 0;
 
   const clearCachedState = (notifyExpired: boolean) => {
-    const hadSession = cachedSession !== null || cachedToken !== null;
+    const hadSession =
+      cachedSession !== null || cachedJwt !== null || cachedSessionToken !== null;
     cachedSession = null;
-    cachedToken = null;
+    cachedJwt = null;
+    cachedSessionToken = null;
+    inFlightTokenPromise = null;
+    sessionGeneration += 1;
     if (notifyExpired && hadSession) {
       options.onSessionExpired?.();
     }
@@ -308,18 +361,57 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
     };
   }
 
+  const captureAuthResponseTokens = (response: Response, data: unknown) => {
+    const headerJwt = extractHeaderToken(response, 'set-auth-jwt');
+    if (headerJwt && isCompactJws(headerJwt) && !isTokenExpired(headerJwt)) {
+      cachedJwt = headerJwt;
+    }
+
+    const headerSessionToken = extractHeaderToken(response, 'set-auth-token');
+    if (headerSessionToken) {
+      cachedSessionToken = headerSessionToken;
+    }
+
+    const bodyToken = extractBodyToken(data);
+    if (bodyToken) {
+      if (isCompactJws(bodyToken)) {
+        if (!cachedJwt && !isTokenExpired(bodyToken)) {
+          cachedJwt = bodyToken;
+        }
+      } else if (!headerSessionToken) {
+        // Better Auth returns an opaque session token on /sign-in/email, /sign-up/email,
+        // and /get-session. Keep it strictly for Neon Auth requests — NEVER in `cachedJwt`.
+        cachedSessionToken = bodyToken;
+      }
+    }
+  };
+
   const requestJson = async (
     path: string,
     init: RequestInit,
-    { treat401AsExpired = false }: { treat401AsExpired?: boolean } = {},
+    {
+      treat401AsExpired = false,
+      includeSessionBearer = false,
+    }: { treat401AsExpired?: boolean; includeSessionBearer?: boolean } = {},
   ): Promise<Response> => {
+    const headers: Record<string, string> = {};
+    if (init.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    if (includeSessionBearer && cachedSessionToken) {
+      headers.Authorization = `Bearer ${cachedSessionToken}`;
+    }
+    if (init.headers) {
+      const extra = new Headers(init.headers);
+      extra.forEach((value, key) => {
+        headers[key] = value;
+      });
+    }
+
     const response = await fetchFn(`${baseUrl}${path}`, {
       ...init,
       credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(init.headers ?? {}),
-      },
+      headers,
     });
 
     if (response.status === 401) {
@@ -342,7 +434,7 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
       const response = await requestJson(
         '/get-session',
         { method: 'GET' },
-        { treat401AsExpired: true },
+        { treat401AsExpired: true, includeSessionBearer: true },
       );
 
       if (response.status === 401 || response.status === 404) {
@@ -364,6 +456,8 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
         return null;
       }
 
+      captureAuthResponseTokens(response, data);
+
       cachedSession = {
         user,
         mode: 'neon-auth',
@@ -378,10 +472,14 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
         throw new AuthError('VALIDATION_ERROR', 'Email and password are required.');
       }
 
-      const response = await requestJson('/sign-in/email', {
-        method: 'POST',
-        body: JSON.stringify({ email, password: input.password }),
-      });
+      const response = await requestJson(
+        '/sign-in/email',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email, password: input.password }),
+        },
+        { includeSessionBearer: false },
+      );
 
       if (response.status === 401 || response.status === 403) {
         throw new AuthError(
@@ -400,8 +498,12 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
       }
 
       const data = (await response.json()) as unknown;
-      const token = extractToken(data);
-      if (token) cachedToken = token;
+      // Clear any previous account's tokens before storing the newly signed-in session.
+      cachedJwt = null;
+      cachedSessionToken = null;
+      inFlightTokenPromise = null;
+      sessionGeneration += 1;
+      captureAuthResponseTokens(response, data);
 
       const user = extractUser(data);
       if (user) {
@@ -430,10 +532,14 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
         throw new AuthError('VALIDATION_ERROR', 'Name, email, and password are required.');
       }
 
-      const response = await requestJson('/sign-up/email', {
-        method: 'POST',
-        body: JSON.stringify({ email, password: input.password, name }),
-      });
+      const response = await requestJson(
+        '/sign-up/email',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email, password: input.password, name }),
+        },
+        { includeSessionBearer: false },
+      );
 
       if (!response.ok) {
         throw new AuthError(
@@ -444,8 +550,11 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
       }
 
       const data = (await response.json()) as unknown;
-      const token = extractToken(data);
-      if (token) cachedToken = token;
+      cachedJwt = null;
+      cachedSessionToken = null;
+      inFlightTokenPromise = null;
+      sessionGeneration += 1;
+      captureAuthResponseTokens(response, data);
 
       const user = extractUser(data);
       if (user) {
@@ -469,39 +578,90 @@ export function createAuthClient(options: CreateAuthClientOptions = {}): AuthCli
 
     async signOut() {
       try {
-        await requestJson('/sign-out', { method: 'POST', body: '{}' });
+        await requestJson(
+          '/sign-out',
+          { method: 'POST', body: '{}' },
+          { includeSessionBearer: true },
+        );
       } finally {
         clearCachedState(false);
       }
     },
 
     async getAccessToken() {
-      if (cachedToken && !isTokenExpired(cachedToken)) {
-        return cachedToken;
+      if (cachedJwt && isCompactJws(cachedJwt) && !isTokenExpired(cachedJwt)) {
+        return cachedJwt;
       }
 
-      const response = await requestJson(
-        '/token',
-        { method: 'GET' },
-        { treat401AsExpired: true },
-      );
+      cachedJwt = null;
 
-      if (response.status === 401 || response.status === 404) {
-        return null;
+      if (inFlightTokenPromise) {
+        return inFlightTokenPromise;
       }
 
-      if (!response.ok) {
-        throw new AuthError(
-          'AUTH_REQUEST_FAILED',
-          await readErrorMessage(response, 'Unable to fetch access token.'),
-          response.status,
+      const generation = sessionGeneration;
+      const fetchFreshJwt = async (): Promise<string | null> => {
+        const response = await requestJson(
+          '/token',
+          { method: 'GET' },
+          { treat401AsExpired: true, includeSessionBearer: true },
         );
-      }
 
-      const data = (await response.json()) as unknown;
-      const token = extractToken(data);
-      cachedToken = token;
-      return token;
+        if (response.status === 401 || response.status === 404) {
+          if (response.status === 404) {
+            clearCachedState(true);
+          }
+          return null;
+        }
+
+        if (!response.ok) {
+          throw new AuthError(
+            'AUTH_REQUEST_FAILED',
+            await readErrorMessage(response, 'Unable to fetch access token.'),
+            response.status,
+          );
+        }
+
+        let data: unknown = null;
+        try {
+          data = (await response.json()) as unknown;
+        } catch {
+          data = null;
+        }
+
+        if (generation !== sessionGeneration) {
+          return null;
+        }
+
+        const headerSessionToken = extractHeaderToken(response, 'set-auth-token');
+        if (headerSessionToken) {
+          cachedSessionToken = headerSessionToken;
+        }
+
+        const headerJwt = extractHeaderToken(response, 'set-auth-jwt');
+        const bodyToken = extractBodyToken(data);
+
+        const candidateJwt =
+          headerJwt && isCompactJws(headerJwt)
+            ? headerJwt
+            : bodyToken && isCompactJws(bodyToken)
+              ? bodyToken
+              : null;
+
+        if (!candidateJwt || isTokenExpired(candidateJwt)) {
+          clearCachedState(true);
+          return null;
+        }
+
+        cachedJwt = candidateJwt;
+        return candidateJwt;
+      };
+
+      inFlightTokenPromise = fetchFreshJwt().finally(() => {
+        inFlightTokenPromise = null;
+      });
+
+      return inFlightTokenPromise;
     },
 
     async enterLocalDevPreview() {
