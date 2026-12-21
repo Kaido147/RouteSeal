@@ -4,7 +4,8 @@
   "scripts": {
     "preview": "remotion studio",
     "check": "tsc --noEmit",
-    "render": "remotion render RouteSealShowcase output/routeseal-showcase.mp4 --codec=h264 --pixel-format=yuv420p",
+    "render": "remotion render RouteSealShowcase output/routeseal-showcase-final.mp4 --audio-codec=aac --audio-bitrate=192K --image-format=png --codec=h264 --pixel-format=yuv420p",
+    "thumbnail": "remotion still RouteSealThumbnail output/thumbnail-2x.png --scale=2 && ffmpeg -v error -y -i output/thumbnail-2x.png -vf scale=1280:720:flags=lanczos -frames:v 1 ../Docs/Media/showcase-thumbnail.png",
     "postrender": "node src/normalize.mjs"
   },
   "dependencies": {
