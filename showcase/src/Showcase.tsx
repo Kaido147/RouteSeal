@@ -1,4 +1,4 @@
-import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame } from 'remotion';
+import { AbsoluteFill, Audio, Easing, interpolate, Sequence, staticFile, useCurrentFrame } from 'remotion';
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -234,15 +234,30 @@ const scenes = [
 
 // Independent cues leave room for the visual transitions and the final hold.
 const narration = [
-  { from: 18, clip: 'invoice' },
-  { from: 249, clip: 'route' },
-  { from: 522, clip: 'review' },
-  { from: 687, clip: 'approval' },
-  { from: 876, clip: 'payment' },
-  { from: 1095, clip: 'checks' },
-  { from: 1275, clip: 'proof' },
-  { from: 1431, clip: 'closing' },
+  { from: 18, frames: 176, clip: 'invoice' },
+  { from: 249, frames: 222, clip: 'route' },
+  { from: 522, frames: 126, clip: 'review' },
+  { from: 687, frames: 162, clip: 'approval' },
+  { from: 876, frames: 158, clip: 'payment' },
+  { from: 1095, frames: 148, clip: 'checks' },
+  { from: 1275, frames: 101, clip: 'proof' },
+  { from: 1431, frames: 144, clip: 'closing' },
 ];
+
+function musicVolume(frame: number) {
+  const duck = Math.min(...narration.map(({ from, frames }) => {
+    const end = from + frames;
+    return interpolate(frame, [from - 10, from, end, end + 16], [0.31, 0.15, 0.15, 0.31], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+      easing: Easing.inOut(Easing.sin),
+    });
+  }));
+  // Keep the bed down through the last word as the closing chord decays.
+  if (frame < 1545) return duck;
+  const remaining = interpolate(frame, [1545, 1619], [1, 0], { extrapolateRight: 'clamp' });
+  return 0.15 * Math.expm1(1.8 * remaining) / Math.expm1(1.8);
+}
 
 export function Showcase() {
   const f = useCurrentFrame();
@@ -253,9 +268,10 @@ export function Showcase() {
   const exit = 1 - ease((scenes[index + 1]?.start ?? 1650) - f, 0, 11);
   return (
     <AbsoluteFill className="film">
-      {narration.map(({ from, clip }) => (
-        <Sequence key={clip} name={clip} from={from} layout="none">
-          <Audio src={staticFile('audio/' + clip + '.mp3')} volume={0.85} />
+      <Audio src={staticFile('audio/music-bed.mp3')} volume={musicVolume} />
+      {narration.map(({ from, frames, clip }) => (
+        <Sequence key={clip} name={clip} from={from} durationInFrames={frames} layout="none">
+          <Audio src={staticFile('audio/' + clip + '.mp3')} />
         </Sequence>
       ))}
       <Engraving end={end} />
