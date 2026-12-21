@@ -23,3 +23,11 @@ if (pixelFormat(master) === 'yuvj420p') {
   renameSync(temp,master);
 }
 if (pixelFormat(master) !== 'yuv420p') throw Error('Unexpected master pixel format');
+
+// Remove AAC padding beyond the 1,620-frame picture and leave headroom for encoding.
+execFileSync('ffmpeg', [
+  '-v','error','-y','-i',master,'-map_metadata','-1','-c:v','copy',
+  '-af','atrim=end=54,volume=0.45dB,alimiter=limit=0.81:level=false:latency=true',
+  '-c:a','aac','-b:a','256k','-movflags','+faststart',temp
+], {stdio:'inherit'});
+renameSync(temp,master);
