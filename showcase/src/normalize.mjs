@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {renameSync} from 'node:fs';
 
-const master = 'output/routeseal-showcase.mp4';
+const master = 'output/routeseal-showcase-final.mp4';
 const temp = 'output/normalized.mp4';
 function pixelFormat(file) {
   return JSON.parse(execFileSync('ffprobe', [
@@ -17,7 +17,7 @@ if (pixelFormat(master) === 'yuvj420p') {
     '-vf','scale=in_range=full:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,format=yuv420p',
     '-c:v','libx264','-preset','fast','-crf','14','-pix_fmt','yuv420p',
     '-color_range','tv','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709',
-    '-movflags','+faststart',temp
+    '-c:a','copy','-movflags','+faststart',temp
   ], {stdio:'inherit'});
   if (pixelFormat(temp) !== 'yuv420p') throw Error('Unexpected output pixel format');
   renameSync(temp,master);

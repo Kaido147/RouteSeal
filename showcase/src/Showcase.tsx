@@ -1,4 +1,4 @@
-import { AbsoluteFill, Sequence, useCurrentFrame } from 'remotion';
+import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame } from 'remotion';
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -232,6 +232,18 @@ const scenes = [
   { start: 1410, label: 'RouteSeal', View: Closing },
 ];
 
+// Independent cues leave room for the visual transitions and the final hold.
+const narration = [
+  { from: 18, clip: 'invoice' },
+  { from: 249, clip: 'route' },
+  { from: 522, clip: 'review' },
+  { from: 687, clip: 'approval' },
+  { from: 876, clip: 'payment' },
+  { from: 1095, clip: 'checks' },
+  { from: 1275, clip: 'proof' },
+  { from: 1431, clip: 'closing' },
+];
+
 export function Showcase() {
   const f = useCurrentFrame();
   const index = scenes.filter((s) => s.start <= f).length - 1;
@@ -241,6 +253,11 @@ export function Showcase() {
   const exit = 1 - ease((scenes[index + 1]?.start ?? 1650) - f, 0, 11);
   return (
     <AbsoluteFill className="film">
+      {narration.map(({ from, clip }) => (
+        <Sequence key={clip} name={clip} from={from} layout="none">
+          <Audio src={staticFile('audio/' + clip + '.mp3')} volume={0.85} />
+        </Sequence>
+      ))}
       <Engraving end={end} />
       {!end && (
         <header className="between">
