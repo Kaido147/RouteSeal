@@ -11,11 +11,16 @@ api/.env.local
 api/.dev.vars
 *.pem
 *.key
+*.p8
 *.p12
 *.pfx
 *.crt
 *.jks
 *.keystore
+*.secret
+*.secrets
+.secrets/
+wrangler.local.*
 
 # OS artifacts
 .DS_Store
@@ -33,6 +38,13 @@ Desktop.ini
 
 # Logs & temporary files
 *.log
+*.tmp
+*.bak
+*.orig
+*.dump
+*.sqlite
+*.sqlite3
+*.db
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -67,7 +79,11 @@ test_snapshots/
 
 # Showcase / Remotion video workspace
 showcase/node_modules/
+showcase/.remotion/
 showcase/output/*.mp4
+showcase/output/*.webm
+showcase/output/*.mov
+showcase/output/*.mkv
 showcase/output/qa-frames/
 
 # Local untracked reference assets
