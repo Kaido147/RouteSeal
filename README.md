@@ -5,11 +5,13 @@
 [![Stellar Testnet](https://img.shields.io/badge/Network-Stellar%20Testnet%20(Protocol%2030)-0EA5E9?style=flat-square)](https://stellar.expert/explorer/testnet/contract/CDSFQT7BTU75GMJ7RUDGCY4V76ITV42SFBDCX22HCFJ76Z74DA4I644T)
 [![Soroban SDK](https://img.shields.io/badge/Soroban%20SDK-29.0.1-6366F1?style=flat-square)](contracts/routeseal/Cargo.toml)
 [![Live App](https://img.shields.io/badge/Live%20Demo-Cloudflare%20Workers-F97316?style=flat-square)](https://routeseal-testnet.kaido-labs.workers.dev)
+[![Showcase Video](https://img.shields.io/badge/Showcase%20Video-YouTube-DC2626?style=flat-square)](https://www.youtube.com/watch?v=VOXdO5bWX9o)
 [![Hackathon](https://img.shields.io/badge/Build%20Your%20Bridge-Stellar%20Passport-10B981?style=flat-square)](#hackathon-information--submission-track)
 
 Businesses have more ways to move money than ever before — yet when supplier payment details change, how do you know funds are going to the intended recipient? **RouteSeal** introduces issuer-attested payout routing and non-custodial payment authorization powered by **Stellar** and **Soroban**. The goal isn't another way to send money — it's making business payments trustworthy, explainable, and independently verifiable.
 
 - **Live Application:** <https://routeseal-testnet.kaido-labs.workers.dev>
+- **Showcase Video (54s Narrated Demo):** <https://youtu.be/VOXdO5bWX9o>
 - **Walletless On-Chain Proof Example (No Login, No Wallet):** <https://routeseal-testnet.kaido-labs.workers.dev/verify/df6e592bf07706eaf03d0e1c1e371213d8139d8a9c3e6d461ed7d0b2a43e0f62>
 - **GitHub Repository:** <https://github.com/Kaido147/RouteSeal>
 
@@ -52,12 +54,11 @@ RouteSeal anchors B2B payment authorization in **non-custodial Soroban state**:
 
 ## Watch RouteSeal in Action
 
-![RouteSeal Showcase Preview](Docs/Media/showcase-thumbnail.png)
-<!-- When YouTube URL is ready, replace the static image above with: [![Watch the RouteSeal Showcase](Docs/Media/showcase-thumbnail.png)](https://www.youtube.com/watch?v=ACTUAL_VIDEO_ID) -->
+[![Watch the RouteSeal Showcase](Docs/Media/showcase-thumbnail.png)](https://www.youtube.com/watch?v=VOXdO5bWX9o)
 
-This ~1-minute narrated showcase walks through RouteSeal end-to-end on Stellar Testnet: anchoring verified supplier payout routes, separating zero-escrow mandate approval from signed settlement, blocking tampered-recipient and outdated-route payments at the contract layer, and inspecting walletless public receipts at `/verify/:id`.
+This 54-second narrated showcase walks through RouteSeal end-to-end on Stellar Testnet: anchoring verified supplier payout routes, separating zero-escrow mandate approval from signed settlement, blocking tampered-recipient and outdated-route payments at the contract layer, and inspecting walletless public receipts at `/verify/:id`.
 
-*Full narrated showcase video link coming soon — Remotion source and script available in [`showcase/`](showcase/README.md) ([`showcase/SCRIPT.md`](showcase/SCRIPT.md)).*
+**[Watch on YouTube](https://youtu.be/VOXdO5bWX9o)** · Editable Remotion source and voiceover script in [`showcase/`](showcase/README.md) ([`showcase/SCRIPT.md`](showcase/SCRIPT.md)).
 
 ---
 
