@@ -1,43 +1,45 @@
 # RouteSeal
 
-> **Know exactly who you're paying.**  
-> Verifiable Merchant Payment Authorization & Zero-Escrow B2B Settlement on Stellar Soroban.
+> **Sending money is easy. Knowing you're paying the right account is the real challenge.**
 
 [![Stellar Testnet](https://img.shields.io/badge/Network-Stellar%20Testnet%20(Protocol%2030)-0EA5E9?style=flat-square)](https://stellar.expert/explorer/testnet/contract/CDSFQT7BTU75GMJ7RUDGCY4V76ITV42SFBDCX22HCFJ76Z74DA4I644T)
 [![Soroban SDK](https://img.shields.io/badge/Soroban%20SDK-29.0.1-6366F1?style=flat-square)](contracts/routeseal/Cargo.toml)
 [![Live App](https://img.shields.io/badge/Live%20Demo-Cloudflare%20Workers-F97316?style=flat-square)](https://routeseal-testnet.kaido-labs.workers.dev)
 [![Hackathon](https://img.shields.io/badge/Build%20Your%20Bridge-Stellar%20Passport-10B981?style=flat-square)](#hackathon-information--submission-track)
 
-> **Testnet & Demo Disclosure:** RouteSeal runs exclusively on **Stellar Testnet** (`"Test SDF Network ; September 2015"`). Merchant identities are attested by a simulated demo issuer (**"Demo issuer attested"** — not legal KYB/vLEI), mandates hold and reserve **zero custodial funds** (**"No funds reserved"**), and settlements use a dedicated Testnet demo asset (**`RSDEMO (Demo Token — Not USDC)`**).
+Businesses have more ways to move money than ever before — yet when supplier payment details change, how do you know funds are going to the intended recipient? **RouteSeal** introduces issuer-attested payout routing and non-custodial payment authorization powered by **Stellar** and **Soroban**. The goal isn't another way to send money — it's making business payments trustworthy, explainable, and independently verifiable.
 
-- **Live Public Application:** <https://routeseal-testnet.kaido-labs.workers.dev>
-- **Live Walletless Proof Example (No Login, No Wallet):** <https://routeseal-testnet.kaido-labs.workers.dev/verify/df6e592bf07706eaf03d0e1c1e371213d8139d8a9c3e6d461ed7d0b2a43e0f62>
+- **Live Application:** <https://routeseal-testnet.kaido-labs.workers.dev>
+- **Walletless On-Chain Proof Example (No Login, No Wallet):** <https://routeseal-testnet.kaido-labs.workers.dev/verify/df6e592bf07706eaf03d0e1c1e371213d8139d8a9c3e6d461ed7d0b2a43e0f62>
 - **GitHub Repository:** <https://github.com/Kaido147/RouteSeal>
-- **Showcase Video Source (Remotion):** See [`showcase/README.md`](showcase/README.md) and [`showcase/SCRIPT.md`](showcase/SCRIPT.md) (rendered MP4 produced as a local hackathon submission artifact).
+
+> **Testnet & Demo Disclosure:** RouteSeal runs exclusively on **Stellar Testnet** (`"Test SDF Network ; September 2015"`). Merchant identities are attested by a simulated demo issuer (**"Demo issuer attested"** — not legal KYB/vLEI), mandates hold and reserve **zero custodial funds** (**"No funds reserved"**), and settlements use a dedicated Testnet demo asset (**`RSDEMO (Demo Token — Not USDC)`**).
 
 ![RouteSeal Home](Docs/Media/home-desktop.png)
 
 ---
 
-## 1. The Story & The Problem
+## Problem, Solution & Key Differentiators
 
-B2B invoice payments still break at the exact moment money leaves the account: **address & route verification**.
+### The Problem
 
-- **Invoice Tampering & BEC:** Attackers spoof supplier emails or PDFs and swap payout addresses before finance signs a transfer.
-- **Stale Payout Routes:** Suppliers rotate treasury wallets, leaving buyers guessing whether a new address is legitimate or a hijack attempt.
-- **Duplicate Settlement:** Without an on-chain invoice lock, retries or competing approvals can accidentally pay the same invoice twice.
-- **Opaque Proof:** Sending a raw transaction hash leaves auditors and counterparties guessing *which* invoice, *which* merchant, and *which* approved route version were actually paid.
+B2B invoice payments break at the exact moment money leaves the account: **address and route verification**.
+
+- **Invoice Tampering & BEC:** Spoofed supplier emails or PDFs swap payout addresses right before finance signs a transfer.
+- **Stale Payout Routes:** When suppliers rotate treasury wallets, buyers cannot easily tell a legitimate rotation from an account hijack.
+- **Duplicate Settlement:** Without an on-chain invoice lock, retries or competing approvals can pay the same invoice twice.
+- **Opaque Proof:** A raw transaction hash does not prove *which* invoice, *which* merchant, and *which* approved route version were paid.
 
 ### The RouteSeal Solution
 
-RouteSeal turns B2B payment authorization into **verifiable, non-custodial on-chain state** on Stellar Soroban:
+RouteSeal anchors B2B payment authorization in **non-custodial Soroban state**:
 
-1. **Attested Merchant Registry & Versioned Routes:** A merchant's identity and payout route (`route_version`) are anchored on-chain with two-step governance and explicit route rotation.
-2. **Zero-Escrow Payment Mandates:** Approving a mandate (`create_mandate`) binds `(buyer, merchant_id, route_version, asset, amount, invoice_key, expires_at)` on-chain while **moving and reserving zero tokens**.
+1. **Attested Merchant Registry & Versioned Routes:** Merchant identities and active payout routes (`route_version`) are anchored on-chain with explicit route rotation.
+2. **Zero-Escrow Payment Mandates:** `create_mandate` binds `(buyer, merchant_id, route_version, asset, amount, invoice_key, expires_at)` on-chain while **moving and reserving zero tokens**.
 3. **Deterministic Invoice Deduplication (`InvoiceIndex`):** Canonical RFC 8785 JCS invoice metadata + `u32_be` length-prefixed `invoice_key` guarantees **at most one settled mandate per `(buyer, merchant_id, invoice_key)`**.
-4. **Atomic Settlement & Walletless Proof:** Executing `settle_mandate` verifies state, transfers `RSDEMO` directly from buyer to the stored `mandate.recipient` via Soroban SAC `TokenClient::transfer`, and emits a permanent `SettlementReceipt` verifiable by anyone at `/verify/:id` — **no wallet and no login required**.
+4. **Atomic Settlement & Walletless Proof:** `settle_mandate` verifies active state, sends `RSDEMO` directly from buyer to the stored `mandate.recipient` via Soroban SAC `TokenClient::transfer`, and records a permanent `SettlementReceipt` verifiable by anyone at `/verify/:id`.
 
-### What Makes RouteSeal Different
+### Key Differentiators
 
 | Traditional / Escrow Flows | RouteSeal (Stellar Soroban) |
 | :--- | :--- |
@@ -48,7 +50,18 @@ RouteSeal turns B2B payment authorization into **verifiable, non-custodial on-ch
 
 ---
 
-## 2. How RouteSeal Works (Approval ≠ Settlement)
+## Watch RouteSeal in Action
+
+![RouteSeal Showcase Preview](Docs/Media/showcase-thumbnail.png)
+<!-- When YouTube URL is ready, replace the static image above with: [![Watch the RouteSeal Showcase](Docs/Media/showcase-thumbnail.png)](https://www.youtube.com/watch?v=ACTUAL_VIDEO_ID) -->
+
+This ~1-minute narrated showcase walks through RouteSeal end-to-end on Stellar Testnet: anchoring verified supplier payout routes, separating zero-escrow mandate approval from signed settlement, blocking tampered-recipient and outdated-route payments at the contract layer, and inspecting walletless public receipts at `/verify/:id`.
+
+*Full narrated showcase video link coming soon — Remotion source and script available in [`showcase/`](showcase/README.md) ([`showcase/SCRIPT.md`](showcase/SCRIPT.md)).*
+
+---
+
+## How It Works (Approval ≠ Settlement)
 
 ```mermaid
 sequenceDiagram
@@ -79,24 +92,19 @@ sequenceDiagram
 ```
 
 1. **Merchant Attestation & Route Activation:** A demo issuer attests the merchant identity (`Demo issuer attested`), and the merchant admin activates a payout route (`v1`, `v2`, ...).
-2. **Canonical Invoice & Request Link:** A supplier creates an invoice in the non-authoritative workspace (or directly in the contract flow) producing a deterministic `invoice_digest` (RFC 8785 JCS SHA-256) and `invoice_key`, plus a shareable `/pay/:requestId` link.
+2. **Canonical Invoice & Request Link:** A supplier creates an invoice producing a deterministic `invoice_digest` (RFC 8785 JCS SHA-256) and `invoice_key`, plus a shareable `/pay/:requestId` link.
 3. **Zero-Escrow Mandate Creation:** The buyer reviews the attested merchant, active route version, and invoice summary, then signs `create_mandate`. **Zero funds leave the buyer's wallet.**
 4. **Atomic Settlement:** When ready to pay, the buyer signs `settle_mandate`. The contract checks all invariants, locks `InvoiceIndex`, writes `SettlementReceipt`, and invokes SAC `TokenClient::transfer` to send `RSDEMO` directly to `mandate.recipient`.
-5. **Walletless Proof (`/verify/:id`):** Any auditor, counterparty, or guest opens `/verify/:mandateId` to inspect the on-chain `Mandate`, `SettlementReceipt`, merchant route version, and Stellar Expert transaction links — **zero wallet, zero login, zero DB dependency**.
+5. **Walletless Proof (`/verify/:id`):** Any auditor or counterparty opens `/verify/:mandateId` to inspect the on-chain `Mandate`, `SettlementReceipt`, route version, and Stellar Expert links — **zero wallet, zero login, zero DB dependency**.
 
 ---
 
-## 3. Key Features & End-to-End User Journey
+## Key Features & Product Screenshots
 
 - **Workspace Business Hub (`/dashboard`, `/contacts`, `/invoices`, `/payments`):** Optional Track A Cloudflare Worker + Neon Postgres workspace for managing business profiles, contacts, draft/issued invoices, and on-demand RPC-verified payment history.
-- **Public Payment Request (`/pay/:requestId`):** Scoped read-only invoice view for counterparties to connect a Stellar wallet, create a zero-escrow mandate, settle `RSDEMO`, and sync the verified `txHash` back to the request.
-- **Walletless Proof Explorer (`/verify/:id`):** Completely independent of Neon Auth and Postgres; verifies on-chain mandate and receipt state directly against Stellar Testnet RPC.
-- **Route Governance & Competing Mandate Protection:** Supports route rotation (`v1` → `v2`), explicit `cancel_mandate` / `expire_mandate`, and single-winner settlement across competing mandates for the same invoice.
-- **Four-Layer Identity Separation:** Strictly separates (1) Website Business Profile, (2) Linked Stellar Wallet, (3) Attested On-Chain Merchant, and (4) Demo Issuer (`Config.issuer`).
-
----
-
-## 4. Product Screenshots
+- **Public Payment Request (`/pay/:requestId`):** Scoped read-only invoice view for counterparties to connect a Stellar wallet, create a zero-escrow mandate, settle `RSDEMO`, and sync the verified `txHash`.
+- **Walletless Proof Explorer (`/verify/:id`):** Independent of Neon Auth and Postgres; verifies on-chain mandate and receipt state directly against Stellar Testnet RPC.
+- **Route Governance & Four-Layer Identity Separation:** Supports route rotation (`v1` → `v2`), explicit `cancel_mandate` / `expire_mandate`, single-winner invoice settlement, and strict separation between (1) Website Business Profile, (2) Linked Stellar Wallet, (3) Attested On-Chain Merchant, and (4) Demo Issuer (`Config.issuer`).
 
 | Workspace Dashboard (`/dashboard`) | RPC-Verified Payments (`/payments`) |
 | :---: | :---: |
@@ -108,12 +116,12 @@ sequenceDiagram
 
 ---
 
-## 5. Hackathon Information & Submission Track
+## Hackathon Information & Submission Track
 
 - **Event:** **Build Your Bridge Hackathon** (Stellar Passport)
 - **Category:** B2B payments, verified payee authorization & payment-security infrastructure
 - **Implemented Scope (Track A):**
-  - Frozen, audited-pattern Soroban `v1` smart contract (`contracts/routeseal/`) deployed on Stellar Testnet Protocol 30
+  - Frozen Soroban `v1` smart contract (`contracts/routeseal/`) deployed on Stellar Testnet Protocol 30
   - Standalone deterministic canonicalization crate (`crates/routeseal-canonical/`) with cross-language golden test vectors (`test-vectors/invoice-digest-v1.json`)
   - Static React 19 + TypeScript + Vite SPA (`web/`) with Stellar Wallets Kit integration and walletless `/verify/:id`
   - Non-authoritative Cloudflare Worker + Hono Edge API (`api/`) backed by Neon Serverless Postgres (`NOBYPASSRLS` + `FORCE ROW LEVEL SECURITY`) and Neon Auth (EdDSA JWKS)
@@ -121,7 +129,7 @@ sequenceDiagram
 
 ---
 
-## 6. Technology Stack & Architecture Overview
+## Technology Stack & Stellar/Soroban Architecture
 
 | Layer | Technology | Role |
 | :--- | :--- | :--- |
@@ -150,7 +158,7 @@ Full deployment metadata and evidence are recorded in [`deployments/testnet.json
 
 ---
 
-## 7. Security & Trust Model
+## Security & Trust Model
 
 - **Zero Escrow & Checks-Effects-Interactions:** `create_mandate` transfers and locks zero tokens. `settle_mandate` enforces `mandate.buyer.require_auth()` first, transitions `Mandate`, `InvoiceIndex`, and `SettlementReceipt` before calling SAC `TokenClient::transfer` to the stored `mandate.recipient`, so any SAC failure rolls back atomically.
 - **No `temporary()` Storage & Clamped TTLs:** All contract state uses `persistent` / `instance` storage under a single `DataKey` enum, with TTL extensions clamped against `max_ttl().saturating_sub(100)`.
@@ -161,7 +169,7 @@ Full deployment metadata and evidence are recorded in [`deployments/testnet.json
 
 ---
 
-## 8. Project Structure
+## Project Structure
 
 ```text
 .
@@ -184,7 +192,7 @@ Full deployment metadata and evidence are recorded in [`deployments/testnet.json
 
 ---
 
-## 9. Getting Started Locally
+## Getting Started Locally
 
 ### Prerequisites
 
@@ -218,14 +226,14 @@ Key public frontend variables in [`.env.example`](.env.example):
 
 ### Preview Locally Without Cloud Credentials (Local Dev Preview)
 
-You can run the full frontend SPA against live Stellar Testnet **without** provisioning Neon or Cloudflare:
+Run the full frontend SPA against live Stellar Testnet **without** provisioning Neon or Cloudflare:
 
 ```powershell
 npm --prefix web install
 npm --prefix web run dev
 ```
 
-When `VITE_NEON_AUTH_BASE_URL` is left empty in `vite dev`, the app provides an explicit **DEV-only Local Dev Preview** mode for the workspace UI while `/verify/:id` and wallet flows talk directly to Stellar Testnet RPC.
+When `VITE_NEON_AUTH_BASE_URL` is left empty in `vite dev`, the app enables an explicit **DEV-only Local Dev Preview** mode for the workspace UI while `/verify/:id` and wallet flows talk directly to Stellar Testnet RPC.
 
 For Paseo-managed workspaces, see [`paseo.json`](paseo.json).
 
@@ -254,7 +262,7 @@ Production Track A deploys the unified SPA + Hono Worker to Cloudflare Workers F
 
 ---
 
-## 10. Current Limitations & Track B Future Roadmap
+## Current Limitations & Track B Future Roadmap
 
 RouteSeal is a **Testnet-only hackathon demonstration** — it does **not** hold a production security audit, perform legal KYB/vLEI verification, process live bank/fiat transfers, run on Stellar Mainnet, or prevent out-of-protocol social engineering.
 
@@ -271,7 +279,7 @@ See [`Docs/Architecture/hackathon-release-roadmap.md`](Docs/Architecture/hackath
 
 ---
 
-## 11. Documentation Index & License
+## Documentation Index & License
 
 ### Documentation Index
 
